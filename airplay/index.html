@@ -218,6 +218,8 @@ store.set('localStorage', 'share-name', myName);
 $('name').value = myName;
 const myId = rand();
 
+const VERSION = 3;   // 기기끼리 주고받는 방식이 바뀌면 올린다. 낮은 기기에는 새로고침하라고 알린다
+const outdated = p => p.known && !(p.v >= VERSION);
 const canSend = !!navigator.mediaDevices?.getDisplayMedia && !/Android/.test(ua);
 
 /* ---------- 중계소 (연결 정보 교환용 최소 MQTT 클라이언트) ---------- */
@@ -355,7 +357,7 @@ async function pickUp(p, m, room) {
 }
 function setCtl(p, pc, ch) {
   p.ctl = ch;
-  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, { t: 'name', name: myName, can: canSend, v: 2 }); if (R?.peerId === p.id) tell(p, { t: 'resume', id: R.id }); showPeers(); };
+  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, { t: 'name', name: myName, can: canSend, v: VERSION }); if (R?.peerId === p.id) tell(p, { t: 'resume', id: R.id }); showPeers(); };
   ch.onclose = () => lost(p, pc);
   ch.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m && Object.hasOwn(handle, m.t)) handle[m.t](p, m); };
 }
@@ -373,7 +375,7 @@ function lost(p, pc) {
 }
 // 휴대폰이 꺼지거나 잠들면 연결이 끊긴 것을 늦게 안다. 답이 없으면 바로 새로 연결한다.
 function check(p) {
-  if (!p.open || p.v !== 2 || p.checking) return;
+  if (!p.open || !(p.v >= 2) || p.checking) return;
   const pc = p.pc;
   tell(p, { t: 'ping' });
   p.checking = setTimeout(() => { p.checking = 0; lost(p, pc); }, 2500);
@@ -386,7 +388,7 @@ const tell = (p, m) => { if (p.ctl?.readyState === 'open') { p.ctl.send(JSON.str
 let M = null;   // { id, dir: 'out'|'in', what: 'screen'|'link'|'file', peer, who, pc?, live, kept, timer, … }
 const mine = (p, m, dir) => M && M.id === m.id && M.peer === p && (!dir || M.dir === dir) ? M : null;
 const handle = {
-  name(p, m) { p.name = clip(m.name, 24) || p.name; p.can = m.can !== false; p.v = m.v; showPeers(); },
+  name(p, m) { p.name = clip(m.name, 24) || p.name; p.can = m.can !== false; p.v = m.v; p.known = true; showPeers(); },
   ping(p) { tell(p, { t: 'pong' }); },
   pong(p) { clearTimeout(p.checking); p.checking = 0; },
   resume(p, m) {   // 다시 켜진 휴대폰에 리모컨을 돌려준다
@@ -404,7 +406,7 @@ const handle = {
     setTimeout(report, 200);
   },
   now(p, m) { if (R?.id === m.id && R.peerId === p.id) { R.on = m; R.who = p.name; drawRemote(); } },
-  over(p, m) { if (R?.id === m.id && R.peerId === p.id) { setRemote(null); if (m.why) toast(clip(m.why, 120)); } },
+  over(p, m) { if (R?.id === m.id && R.peerId === p.id) { setRemote(null); if (outdated(p)) toast(`${p.name}이(가) 이전 버전이에요. 그 기기에서 페이지를 새로고침한 뒤 다시 보내 주세요.`); else if (m.why) toast(clip(m.why, 120)); } },
   ask(p, m) {
     if (typeof m.id !== 'string') return;
     const again = M?.kept && M.id === m.prev;   // 재생 중인 기기가 다음 영상을 보내면 다시 묻지 않는다
@@ -939,7 +941,7 @@ function showPeers() {
     }
     n.name.textContent = p.name;
     n.b.disabled = !!M;
-    n.sub.textContent = R?.peerId === p.id ? '다른 영상 보내기' : '영상 보내기';
+    n.sub.textContent = outdated(p) ? '이전 버전이에요. 그 기기에서 새로고침해 주세요' : R?.peerId === p.id ? '다른 영상 보내기' : '영상 보내기';
   }
 }
 function showSupport() {
@@ -951,7 +953,7 @@ function showSupport() {
 $('name').onchange = () => {
   myName = clip($('name').value, 24) || myName;
   $('name').value = myName; store.set('localStorage', 'share-name', myName);
-  for (const p of peers.values()) tell(p, { t: 'name', name: myName, can: canSend, v: 2 });
+  for (const p of peers.values()) tell(p, { t: 'name', name: myName, can: canSend, v: VERSION });
 };
 $('name').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); };
 
@@ -1010,6 +1012,25 @@ document.addEventListener('visibilitychange', () => {
   for (const p of peers.values()) check(p);
   hello(); awake();
 });
+/* 켜 둔 채로 두는 화면이 많아서, 새 버전이 올라오면 쉬고 있을 때 스스로 다시 연다 */
+const running = document.currentScript.textContent;
+let checkedAt = 0;
+async function update() {
+  if (!/^https?:$/.test(location.protocol) || document.visibilityState !== 'visible' || Date.now() - checkedAt < 60000) return;
+  checkedAt = Date.now();
+  try {
+    const res = await fetch(`${location.pathname}?v=${checkedAt}`, { cache: 'no-store' });
+    const text = (await res.text()).replace(/\r\n?/g, '\n');
+    const busy = M || R || document.querySelector('dialog[open]') || document.activeElement === $('name');
+    if (!res.ok || !text.includes('</html>') || text.includes(running) || busy) return;
+    if (Date.now() - store.get('sessionStorage', 'mirror-updated') < 600000) return;   // 계속 다시 열리는 일을 막는다
+    store.set('sessionStorage', 'mirror-updated', Date.now());
+    location.replace(`${location.pathname}?v=${checkedAt}`);   // 저장된 옛 페이지를 피하려고 주소를 바꾼다
+  } catch {}
+}
+setInterval(update, 120000);
+document.addEventListener('visibilitychange', update);
+setTimeout(update, 3000);
 addEventListener('online', () => { for (const p of peers.values()) p.tries = 0; findRoom(); hello(); });
 start();
 </script>
