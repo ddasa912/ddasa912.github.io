@@ -38,6 +38,7 @@ h2{font-size:1.125rem;letter-spacing:-.01em}
 .peer b{display:block;font-size:1.0625rem;line-height:1.3}
 .peer span{font-size:.875rem;opacity:.82}
 .peer.over{background:var(--mark);color:var(--on-mark)}
+.send-app{width:100%;min-height:44px;margin-top:6px;border:1px solid var(--line);border-radius:10px;background:transparent;font-size:.9rem;font-weight:700}
 @media(hover:hover){.peer:hover{background:var(--mark);color:var(--on-mark)}}
 .empty{margin-top:14px;padding:26px 20px;border:2px dashed var(--line);border-radius:14px}
 .empty p+p{color:var(--soft);font-size:.925rem;margin-top:4px}
@@ -143,10 +144,18 @@ const ua = navigator.userAgent;
 const iPad = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 const myKind = iPad || (/Android/.test(ua) && !/Mobile/.test(ua)) ? 'tablet' : /iPhone|Android|Mobile/.test(ua) ? 'phone' : 'computer';
 const device = iPad ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? (myKind === 'tablet' ? '안드로이드 태블릿' : '안드로이드 폰') : /Windows/.test(ua) ? '윈도우 PC' : /Mac/.test(ua) ? 'Mac' : 'PC';
-let myName = clip(store.get('localStorage', 'share-name'), 24) || `${device} ${10 + Math.floor(Math.random() * 90)}`;
+const app = window.LoopApp || null;   // loop/android의 반복 재생 앱 안에서 열렸으면 받은 영상을 앱에 넘긴다
+const LOOP_APK = '../loop/loop.apk', APK_TYPE = 'application/vnd.android.package-archive';
+let myName = clip(store.get('localStorage', 'share-name'), 24) || `${app ? '반복 재생 TV' : device} ${10 + Math.floor(Math.random() * 90)}`;
 store.set('localStorage', 'share-name', myName);
 $('name').value = myName;
 const myId = rand();
+// 한 번 '항상 받기'를 누른 기기는 받은 열쇠를 다음에 함께 보내 묻지 않고 통과한다
+const saved = k => { try { return JSON.parse(store.get('localStorage', k)) || {}; } catch { return {}; } };
+function saveKey(where, k, v) { store.set('localStorage', where, JSON.stringify({ ...saved(where), [k]: v })); }
+const deviceId = store.get('localStorage', 'share-device') || rand(8);
+store.set('localStorage', 'share-device', deviceId);
+const about = () => ({ t: 'name', name: myName, dev: deviceId, loop: !!app, apk: !app && /Android/.test(ua) });
 
 /* ---------- 중계소 (연결 정보 교환용 최소 MQTT 클라이언트) ---------- */
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -204,7 +213,7 @@ async function joinRoom(secret) {
   hello();
 }
 async function signal(msg, room) {
-  const text = enc.encode(JSON.stringify({ ...msg, from: myId, name: myName, kind: myKind, mid: rand(8) }));
+  const text = enc.encode(JSON.stringify({ ...msg, from: myId, name: myName, kind: app ? 'tv' : myKind, mid: rand(8) }));
   for (const r of room ? [room] : rooms) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, r.key, text));
@@ -282,7 +291,7 @@ async function pickUp(p, m, room) {
 }
 function setCtl(p, pc, ch) {
   p.ctl = ch;
-  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, { t: 'name', name: myName }); showPeers(); };
+  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, about()); showPeers(); };
   ch.onclose = () => lost(p, pc);
   ch.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m && Object.hasOwn(handle, m.t)) handle[m.t](p, m); };
 }
@@ -304,16 +313,20 @@ const tell = (p, m) => { if (p.ctl?.readyState === 'open') { p.ctl.send(JSON.str
 const jobs = new Map(), asks = [];
 const live = (p, m, dir) => { const j = jobs.get(m.id); return j && j.peer === p && (!dir || j.dir === dir) ? j : null; };
 const handle = {
-  name(p, m) { p.name = clip(m.name, 24) || p.name; showPeers(); },
+  name(p, m) { p.name = clip(m.name, 24) || p.name; p.loop = m.loop === true; p.apk = m.apk === true; p.dev = /^[0-9a-f]{16}$/.test(m.dev) ? m.dev : null; showPeers(); },
+  pair(p, m) { if (p.loop && p.dev && /^[0-9a-f]{32}$/.test(m.key)) saveKey('share-keys', p.dev, m.key); },
   ask(p, m) {
     if (typeof m.id !== 'string' || jobs.has(m.id) || !Array.isArray(m.files) || !m.files.length || m.files.length > 200 || asks.length > 20) return;
     const files = m.files.map(f => ({ name: clip(String(f?.name).replace(/[\\/]/g, '_'), 200) || '파일', size: Number(f?.size), type: /^[\w.+-]+\/[\w.+-]+$/.test(f?.type) ? f.type : '' }));
     if (files.some(f => !Number.isSafeInteger(f.size) || f.size < 0)) return;
+    if (app && !files.every(f => f.size && isVideo(f))) return tell(p, { t: 'no', id: m.id, why: 'not-video' });
+    if (app && !app.room(total(files))) return tell(p, { t: 'no', id: m.id, why: 'full' });
     jobs.set(m.id, { id: m.id, dir: 'in', peer: p, who: p.name, files, status: 'pending', done: 0, loaded: 0, urls: [], parts: [], mem: [], memSize: 0 });
+    if (app && typeof m.key === 'string' && Object.hasOwn(saved('share-trusted'), m.key)) return respond(jobs.get(m.id), true);
     asks.push(m.id); nextAsk(); navigator.userActivation?.hasBeenActive && navigator.vibrate?.(200);
   },
   yes(p, m) { const j = live(p, m, 'out'); if (j?.status === 'pending') { clearTimeout(j.timer); j.status = 'active'; sendFiles(j); } },
-  no(p, m) { const j = live(p, m, 'out'); if (j?.status === 'pending') end(j, 'declined'); },
+  no(p, m) { const j = live(p, m, 'out'); if (j?.status === 'pending') end(j, m.why === 'not-video' || m.why === 'full' ? m.why : 'declined'); },
   stop(p, m) { const j = live(p, m); if (j && (j.status === 'pending' || j.status === 'active')) end(j, m.why === 'expired' ? 'expired' : j.dir === 'in' ? 'sender-cancelled' : 'receiver-cancelled'); },
   got(p, m) { const j = live(p, m, 'out'); if (j?.status === 'active' && m.n === j.files.length) { j.status = 'done'; j.raw = null; j.ch?.close(); drawJob(j); awake(); } },
 };
@@ -325,7 +338,7 @@ function offer(p, files) {
   const j = { id, dir: 'out', peer: p, who: p.name, files: meta, raw: files, status: 'pending', done: 0, loaded: 0 };
   jobs.set(id, j);
   j.timer = setTimeout(() => { if (j.status === 'pending') { tell(p, { t: 'stop', id, why: 'expired' }); end(j, 'expired'); } }, 120000);
-  tell(p, { t: 'ask', id, files: meta });
+  tell(p, { t: 'ask', id, files: meta, key: (p.loop && saved('share-keys')[p.dev]) || undefined });
   drawJob(j);
 }
 async function sendFiles(j) {
@@ -363,13 +376,33 @@ function takeData(p, ch) {
     const f = j.files[j.done];
     if (!f || j.loaded + e.data.byteLength > f.size) { tell(p, { t: 'stop', id: j.id }); return end(j, 'interrupted'); }
     j.mem.push(e.data); j.memSize += e.data.byteLength; j.loaded += e.data.byteLength;
-    if (j.memSize >= FLUSH) { j.parts.push(new Blob(j.mem)); j.mem = []; j.memSize = 0; }
+    if (app) { if (j.memSize >= APP_FLUSH && !toApp(j)) return; }
+    else if (j.memSize >= FLUSH) { j.parts.push(new Blob(j.mem)); j.mem = []; j.memSize = 0; }
     finishFiles(j); drawJob(j);
   };
 }
+/* 반복 재생 앱: 받은 조각을 바로 앱의 저장 공간에 쓴다 */
+const APP_FLUSH = 1024 * 1024;
+const isVideo = f => /^video\//.test(f.type) || /\.(mp4|m4v|mov|mkv|webm|3gp|ts|avi)$/i.test(f.name);
+function base64(parts) {
+  let s = '';
+  for (const p of parts) for (let a = 0; a < p.byteLength; a += 0x8000) s += String.fromCharCode.apply(null, new Uint8Array(p, a, Math.min(0x8000, p.byteLength - a)));
+  return btoa(s);
+}
+function toApp(j) {
+  const ok = !j.memSize || app.write(j.id, base64(j.mem));
+  j.mem = []; j.memSize = 0;
+  if (!ok) { tell(j.peer, { t: 'stop', id: j.id }); end(j, 'interrupted'); }
+  return ok;
+}
 function finishFiles(j) {
-  while (j.status === 'active' && j.done < j.files.length && j.loaded === j.files[j.done].size) {
-    const f = j.files[j.done], url = URL.createObjectURL(new Blob([...j.parts, ...j.mem], { type: f.type || 'application/octet-stream' }));
+  while (app && j.status === 'active' && j.done < j.files.length && j.loaded === j.files[j.done].size) {
+    if (!toApp(j)) return;
+    if (!app.save(j.id, j.files[j.done].name)) { tell(j.peer, { t: 'stop', id: j.id }); return end(j, 'interrupted'); }
+    j.loaded = 0; j.done++;
+  }
+  while (!app && j.status === 'active' && j.done < j.files.length && j.loaded === j.files[j.done].size) {
+    const f = j.files[j.done], url = URL.createObjectURL(new Blob([...j.parts, ...j.mem], { type: /\.apk$/i.test(f.name) ? APK_TYPE : f.type || 'application/octet-stream' }));
     j.parts = []; j.mem = []; j.memSize = 0; j.loaded = 0; j.urls[j.done++] = url;
     const wait = Math.max(0, (j.saveAt || 0) - Date.now());   // 연속 저장이 무시되지 않도록 간격을 둔다
     j.saveAt = Date.now() + wait + 400;
@@ -381,6 +414,7 @@ function end(j, reason) {
   const asking = j.dir === 'in' && j.status === 'pending';
   j.status = 'closed'; j.reason = reason; clearTimeout(j.timer);
   j.raw = null; j.parts = j.mem = []; j.ch?.close(); awake();
+  if (app && j.dir === 'in') app.drop(j.id);
   if (asking) {
     const i = asks.indexOf(j.id); if (i >= 0) asks.splice(i, 1);
     jobs.delete(j.id); nextAsk();
@@ -401,6 +435,7 @@ async function awake() {
 const ICON = {
   phone: '<rect x="9" y="3" width="14" height="26" rx="3"/><path d="M14.5 25h3"/>',
   tablet: '<rect x="5" y="3" width="22" height="26" rx="3"/><path d="M14.5 25h3"/>',
+  tv: '<rect x="3" y="6" width="26" height="17" rx="2"/><path d="M11 27h10M13.5 11.5v6l5-3z"/>',
   computer: '<rect x="4" y="6" width="24" height="15" rx="2"/><path d="M2 26h28"/>',
 };
 let target = null;
@@ -416,8 +451,10 @@ function showPeers() {
     if (!n) {
       const b = el('button', { className: 'peer', type: 'button' }), name = el('b');
       b.innerHTML = `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">${Object.hasOwn(ICON, p.kind) ? ICON[p.kind] : ICON.computer}</svg>`;
-      b.append(el('div', {}, name, el('span', { textContent: '파일 보내기' })));
-      b.onclick = () => { target = p; $('picker').value = ''; $('picker').click(); };
+      const what = el('span');
+      b.append(el('div', {}, name, what));
+      const send = el('button', { className: 'send-app', type: 'button', textContent: '영상 반복 재생 앱 보내기', onclick: () => sendApp(p) });
+      b.onclick = () => { target = p; $('picker').accept = p.loop ? 'video/*' : ''; $('picker').value = ''; $('picker').click(); };
       b.ondragover = e => { e.preventDefault(); b.classList.add('over'); };
       b.ondragleave = () => b.classList.remove('over');
       b.ondrop = e => {
@@ -425,12 +462,21 @@ function showPeers() {
         if ([...e.dataTransfer.items].some(i => i.webkitGetAsEntry?.()?.isDirectory)) return toast('폴더는 보낼 수 없어요. 압축해서 보내 주세요.');
         offer(p, [...e.dataTransfer.files]);
       };
-      nodes.set(p.id, n = { li: el('li', {}, b), name }); $('peers').append(n.li);
+      nodes.set(p.id, n = { li: el('li', {}, b, send), name, what, send }); $('peers').append(n.li);
     }
     n.name.textContent = p.name;
+    n.what.textContent = p.loop ? '영상 보내기' : '파일 보내기';
+    n.send.hidden = !p.apk || !!app;
   }
 }
 const nodes = new Map();
+async function sendApp(p) {
+  try {
+    const res = await fetch(LOOP_APK, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(res.status);
+    offer(p, [new File([await res.blob()], 'loop.apk', { type: APK_TYPE })]);
+  } catch { toast('앱 파일을 가져오지 못했어요. 인터넷 연결을 확인해 주세요.'); }
+}
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => e.preventDefault());
 $('picker').onchange = e => offer(target, [...e.target.files]);
@@ -439,24 +485,35 @@ function fileRow(f, extra) { return el('li', {}, el('span', { textContent: f.nam
 function nextAsk() {
   const j = jobs.get(asks[0]);
   document.title = asks.length ? `(${asks.length}) 받기 요청` : '와이파이 파일 전송';
+  if (app) return app.ask(j ? j.id : '', j ? `${j.who}에서 영상 ${j.files.length}개(${size(total(j.files))})를 보내려고 해요` : '');
   if (!j) return $('ask').open && $('ask').close();
   $('ask-title').textContent = `${j.who}에서 파일 ${j.files.length}개(${size(total(j.files))})를 보내려고 해요`;
   $('ask-files').replaceChildren(...j.files.map(f => fileRow(f)));
   if (!$('ask').open) $('ask').showModal();
 }
+function respond(j, accept) {
+  if (accept) { j.status = 'active'; tell(j.peer, { t: 'yes', id: j.id }); awake(); finishFiles(j); drawJob(j); }
+  else { jobs.delete(j.id); tell(j.peer, { t: 'no', id: j.id }); }
+}
 function answer(accept) {
   const j = jobs.get(asks.shift());
-  if (j) {
-    if (accept) { j.status = 'active'; tell(j.peer, { t: 'yes', id: j.id }); awake(); finishFiles(j); drawJob(j); }
-    else { jobs.delete(j.id); tell(j.peer, { t: 'no', id: j.id }); }
-  }
+  if (j) respond(j, accept);
   nextAsk();
 }
+window.loopApp = {   // 앱이 부른다
+  answer(id, accept, always) {
+    if (asks[0] !== id) return;
+    const j = jobs.get(id);
+    if (accept && always) { const key = rand(16); saveKey('share-trusted', key, j.who); tell(j.peer, { t: 'pair', key }); }
+    answer(accept);
+  },
+};
 $('yes').onclick = () => answer(true);
 $('no').onclick = () => answer(false);
 $('ask').addEventListener('cancel', e => { e.preventDefault(); answer(false); });
 
 const REASON = {
+  'not-video': '반복 재생 앱에는 영상 파일만 보낼 수 있어요.', full: 'TV에 저장 공간이 부족해요. 앱에서 영상을 지운 뒤 다시 보내세요.',
   declined: '상대가 거절했어요.', expired: '상대가 응답하지 않았어요. 다시 보내 보세요.',
   offline: '상대 기기와 연결이 끊겼어요.', interrupted: '전송이 중단됐어요. 다시 보내 보세요.',
   'sender-cancelled': '보내는 쪽에서 취소했어요.', 'receiver-cancelled': '받는 쪽에서 취소했어요.',
@@ -464,6 +521,10 @@ const REASON = {
 function drawJob(j) { if (!j.frame) j.frame = setTimeout(() => { j.frame = 0; paint(j); }, 60); }
 function paint(j) {
   const out = j.dir === 'out';
+  if (app && !out) {
+    const at = j.loaded + total(j.files.slice(0, j.done)), n = j.files.length;
+    return app.progress(j.id, j.status === 'active' ? `${j.who}에서 받는 중 ${Math.floor(at / total(j.files) * 100)}%${n > 1 ? ` (${Math.min(j.done + 1, n)}/${n})` : ''}` : j.status === 'done' ? `영상 ${n}개를 저장했어요.` : '전송이 중단됐어요. 다시 보내 주세요.', j.status);
+  }
   if (!j.node) {
     j.title = el('strong'); j.state = el('span', { className: 'state' });
     j.fill = el('i'); j.bar = el('div', { className: 'bar' }, j.fill);
@@ -493,7 +554,7 @@ addEventListener('beforeunload', e => { if ([...jobs.values()].some(j => j.statu
 $('name').onchange = () => {
   myName = clip($('name').value, 24) || myName;
   $('name').value = myName; store.set('localStorage', 'share-name', myName);
-  for (const p of peers.values()) tell(p, { t: 'name', name: myName });
+  for (const p of peers.values()) tell(p, about());
 };
 $('name').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); };
 
@@ -531,6 +592,11 @@ async function start() {
     $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
     $('url').textContent = page.replace(/index\.html$/, '');
     $('join').hidden = false;
+    if (app) {
+      const n = q.getModuleCount(); let dots = '';
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) dots += q.isDark(y, x) ? '1' : '0';
+      app.ready(myName, $('url').textContent, n, dots);
+    }
   } else $('local').hidden = false;
   await joinRoom('code:' + code);
   brokers.push(...BROKERS.map(u => new Broker(u)));
