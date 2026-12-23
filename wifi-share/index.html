@@ -59,6 +59,7 @@ h2{font-size:1.125rem;letter-spacing:-.01em}
 .files small{color:var(--soft);white-space:nowrap;font-variant-numeric:tabular-nums}
 .files a{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:8px;background:var(--deep);color:var(--on-deep);font-weight:700;text-decoration:none;white-space:nowrap}
 .btn{min-height:48px;padding:0 20px;border-radius:10px;border:1px solid var(--line);background:transparent;font-weight:700}
+a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none}
 .btn.go{background:var(--mark);border-color:var(--mark);color:var(--on-mark)}
 .btn.small{min-height:40px;padding:0 14px;font-size:.9rem;flex:none}
 dialog{border:0;border-radius:18px;padding:22px;width:min(440px,calc(100vw - 24px));background:var(--panel);color:var(--ink)}
@@ -87,6 +88,11 @@ dialog .files{margin:14px 0 18px}
         <ul id="peers"></ul>
         <div class="empty" id="empty"><p><b id="empty-title">아직 다른 기기가 없어요.</b></p><p id="empty-text">받을 기기에서 이 페이지를 열면 몇 초 안에 여기에 나타납니다.</p></div>
       </section>
+      <section id="app-section" aria-labelledby="h-app" hidden>
+        <h2 id="h-app">영상 반복 재생 앱</h2>
+        <p class="hint" style="margin-bottom:12px">받은 영상을 이 기기에 저장해 두고 화면보호기처럼 계속 재생해요.</p>
+        <a class="btn go" href="../loop/loop.apk" download>앱 내려받기</a>
+      </section>
       <section id="log-section" aria-labelledby="h-log" hidden>
         <h2 id="h-log">전송 내역</h2>
         <ul id="log"></ul>
@@ -109,6 +115,11 @@ dialog .files{margin:14px 0 18px}
   <h2 id="ask-title"></h2>
   <ul class="files" id="ask-files"></ul>
   <div class="row"><button class="btn" id="no">거절</button><button class="btn go" id="yes">받기</button></div>
+</dialog>
+<dialog id="get-app" aria-labelledby="get-title">
+  <h2 id="get-title">영상 반복 재생 앱을 설치할까요?</h2>
+  <p class="hint" style="margin:10px 0 18px">내려받은 파일을 열면 설치돼요. 내려받지 못하면 브라우저 주소창에 <b class="url">ddasa912.github.io/loop/loop.apk</b>를 입력하세요.</p>
+  <div class="row"><button class="btn" id="get-no" type="button">닫기</button><a class="btn go" id="get-yes" href="../loop/loop.apk" download>내려받기</a></div>
 </dialog>
 <div id="toast" role="status" hidden></div>
 <script>/* qrcode-generator 1.4.4, (c) Kazuhiko Arase, MIT */
@@ -145,7 +156,7 @@ const iPad = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoint
 const myKind = iPad || (/Android/.test(ua) && !/Mobile/.test(ua)) ? 'tablet' : /iPhone|Android|Mobile/.test(ua) ? 'phone' : 'computer';
 const device = iPad ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? (myKind === 'tablet' ? '안드로이드 태블릿' : '안드로이드 폰') : /Windows/.test(ua) ? '윈도우 PC' : /Mac/.test(ua) ? 'Mac' : 'PC';
 const app = window.LoopApp || null;   // loop/android의 반복 재생 앱 안에서 열렸으면 받은 영상을 앱에 넘긴다
-const LOOP_APK = '../loop/loop.apk', APK_TYPE = 'application/vnd.android.package-archive';
+const APK_TYPE = 'application/vnd.android.package-archive';
 let myName = clip(store.get('localStorage', 'share-name'), 24) || `${app ? '반복 재생 TV' : device} ${10 + Math.floor(Math.random() * 90)}`;
 store.set('localStorage', 'share-name', myName);
 $('name').value = myName;
@@ -155,7 +166,7 @@ const saved = k => { try { return JSON.parse(store.get('localStorage', k)) || {}
 function saveKey(where, k, v) { store.set('localStorage', where, JSON.stringify({ ...saved(where), [k]: v })); }
 const deviceId = store.get('localStorage', 'share-device') || rand(8);
 store.set('localStorage', 'share-device', deviceId);
-const about = () => ({ t: 'name', name: myName, dev: deviceId, loop: !!app, apk: !app && /Android/.test(ua) });
+const about = () => ({ t: 'name', name: myName, dev: deviceId, loop: !!app, getApp: !app && /Android/.test(ua) });
 
 /* ---------- 중계소 (연결 정보 교환용 최소 MQTT 클라이언트) ---------- */
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -313,7 +324,8 @@ const tell = (p, m) => { if (p.ctl?.readyState === 'open') { p.ctl.send(JSON.str
 const jobs = new Map(), asks = [];
 const live = (p, m, dir) => { const j = jobs.get(m.id); return j && j.peer === p && (!dir || j.dir === dir) ? j : null; };
 const handle = {
-  name(p, m) { p.name = clip(m.name, 24) || p.name; p.loop = m.loop === true; p.apk = m.apk === true; p.dev = /^[0-9a-f]{16}$/.test(m.dev) ? m.dev : null; showPeers(); },
+  name(p, m) { p.name = clip(m.name, 24) || p.name; p.loop = m.loop === true; p.getApp = m.getApp === true; p.dev = /^[0-9a-f]{16}$/.test(m.dev) ? m.dev : null; showPeers(); },
+  app() { if (/Android/.test(ua) && !app && !$('get-app').open) { $('get-app').showModal(); $('get-yes').focus(); } },
   pair(p, m) { if (p.loop && p.dev && /^[0-9a-f]{32}$/.test(m.key)) saveKey('share-keys', p.dev, m.key); },
   ask(p, m) {
     if (typeof m.id !== 'string' || jobs.has(m.id) || !Array.isArray(m.files) || !m.files.length || m.files.length > 200 || asks.length > 20) return;
@@ -466,17 +478,14 @@ function showPeers() {
     }
     n.name.textContent = p.name;
     n.what.textContent = p.loop ? '영상 보내기' : '파일 보내기';
-    n.send.hidden = !p.apk || !!app;
+    n.send.hidden = !p.getApp || !!app;
   }
 }
 const nodes = new Map();
-async function sendApp(p) {
-  try {
-    const res = await fetch(LOOP_APK, { cache: 'no-cache' });
-    if (!res.ok) throw new Error(res.status);
-    offer(p, [new File([await res.blob()], 'loop.apk', { type: APK_TYPE })]);
-  } catch { toast('앱 파일을 가져오지 못했어요. 인터넷 연결을 확인해 주세요.'); }
-}
+// 기기끼리 넘긴 파일(blob 주소)은 저장하지 못하는 TV 브라우저가 있어, 앱은 받는 기기가 사이트에서 직접 내려받는다
+function sendApp(p) { toast(tell(p, { t: 'app' }) ? `${p.name}에서 ‘내려받기’를 누르세요.` : '상대 기기의 연결이 끊겼어요.'); }
+$('get-no').onclick = $('get-yes').onclick = () => $('get-app').close();
+$('app-section').hidden = !!app || !/Android/.test(ua);
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => e.preventDefault());
 $('picker').onchange = e => offer(target, [...e.target.files]);
