@@ -69,6 +69,7 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 #stage-msg span{background:rgb(0 0 0 / .7);padding:12px 18px;border-radius:10px}
 #controls{position:absolute;inset:auto 0 0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px max(16px,env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:rgb(0 0 0 / .72);transition:opacity .2s}
 #controls b{flex:1 1 9em}
+#controls small{display:block;font-weight:400;opacity:.75}
 @media(max-width:560px){#controls b{flex-basis:100%}#controls .btn{flex:1 1 auto;padding:0 12px}}
 #controls .btn{white-space:nowrap;border-color:rgb(255 255 255 / .4)}
 #controls .btn.go{border-color:var(--mark)}
@@ -132,7 +133,7 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
         <button class="btn go" id="send-stop" type="button">그만 보내기</button>
       </section>
       <section id="remote" aria-labelledby="remote-title" hidden>
-        <div><h2 id="remote-title"></h2><p id="remote-text" role="status"></p></div>
+        <div><h2 id="remote-title"></h2><p id="remote-text" role="status"></p><p id="remote-lag"></p></div>
         <div id="remote-body">
           <input id="seek" type="range" min="0" max="1000" value="0" aria-label="재생 위치">
           <div class="time"><span id="now"></span><span id="length"></span></div>
@@ -193,7 +194,7 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
   <div id="player" hidden></div>
   <div id="stage-msg" role="status"><span id="stage-text"></span></div>
   <div id="controls">
-    <b id="stage-name"></b>
+    <b><span id="stage-name"></span> <small id="lag"></small></b>
     <button class="btn" id="open-yt" type="button" hidden>YouTube에서 열기</button>
     <button class="btn go" id="sound" type="button" hidden>소리 켜기</button>
     <button class="btn" id="hold" type="button" hidden>일시정지</button>
@@ -703,7 +704,7 @@ function takeBlocks(s, ch) {
       while (s.urgent.length && i < 0) { const u = s.urgent.pop(); if (!s.blocks[u] && !flight.has(u)) i = u; }
       for (let k = 0; k < count && i < 0; k++) { const j = (s.head + k) % count; if (!s.blocks[j] && !flight.has(j)) i = j; }
       if (i < 0) return;
-      flight.add(i); ch.send(String(i));
+      s.began ||= Date.now(); flight.add(i); ch.send(String(i));
     }
   };
   ch.onopen = pump;
@@ -715,7 +716,7 @@ function takeBlocks(s, ch) {
     if (held < len(now)) return;
     if (held > len(now)) return finish('영상을 받지 못했어요.', true);
     const i = now;
-    s.blocks[i] = new Blob(parts); s.moved += held; flight.delete(i); now = -1; parts = [];
+    s.blocks[i] = new Blob(parts); s.moved += held; s.took = Date.now() - s.began; flight.delete(i); now = -1; parts = [];
     for (const f of s.waiting.get(i) || []) f(); s.waiting.delete(i);
     if (s.moved === s.file.size) {
       s.kept = true; ch.send('got');
@@ -758,12 +759,29 @@ function playMovie(s, src, failed) {
     play: () => v.play().catch(() => {}), pause: () => v.pause(), seek: n => { v.currentTime = n; }, volume: n => { v.volume = n / 100; v.muted = !n; },
     state: () => ({ at: v.currentTime, len: Number.isFinite(v.duration) ? v.duration : 0, paused: v.paused, volume: v.muted ? 0 : Math.round(v.volume * 100) }),
   };
+  watchLag(s, v);
   v.onplay = v.onpause = v.onseeked = v.onvolumechange = v.onloadedmetadata = report;
   $('player').replaceChildren(v); drawStage();
   v.play().catch(e => {   // 누른 적 없는 페이지에서는 소리 있는 자동 재생이 막힌다. 소리 없이라도 틀고 버튼을 보인다
     if (e?.name !== 'NotAllowedError' || M !== s) return;
     s.silent = v.muted = true; v.play().catch(() => {}); drawStage();
   });
+}
+/* 끊김 진단: 원인이 전송인지 재생인지 구분할 숫자를 모아 두 기기에 보여준다 */
+function watchLag(s, v) {
+  let stops = 0, lost = 0, from = 0;
+  // 처음 1초의 준비와 사용자가 위치를 옮긴 것은 끊김이 아니다
+  v.onwaiting = () => { if (v.currentTime > 1 && !v.seeking && !from) { stops++; from = Date.now(); } };
+  v.onplaying = () => { if (from) lost += Date.now() - from; from = 0; };
+  s.lag = () => {
+    const q = v.getVideoPlaybackQuality?.(), rate = n => `${(n / 1e6).toFixed(1)}MB/s`, out = [];
+    if (v.videoWidth) out.push(`${v.videoWidth}×${v.videoHeight}`);
+    if (q?.totalVideoFrames) out.push(`놓친 화면 ${(q.droppedVideoFrames / q.totalVideoFrames * 100).toFixed(1)}% (${q.droppedVideoFrames}/${q.totalVideoFrames})`);
+    out.push(`멈춤 ${stops}번 ${Math.round((lost + (from && Date.now() - from)) / 1000)}초`);
+    if (s.took > 0) out.push(`받는 속도 ${rate(s.moved / s.took * 1000)}`);
+    if (s.file && v.duration > 0 && Number.isFinite(v.duration)) out.push(`필요한 속도 ${rate(s.file.size / v.duration)}`);
+    return out.join(' · ');
+  };
 }
 function playLink(s) {
   s.kept = true;
@@ -812,8 +830,9 @@ function loadYT() {
 }
 function report() {   // 받는 쪽이 재생 상태를 휴대폰에 알린다
   $('hold').hidden = !app || M?.what === 'screen' || !M?.player;
+  $('lag').textContent = M?.lag?.() || '';
   if (!$('hold').hidden) $('hold').textContent = M.player.state().paused ? '재생' : '일시정지';
-  if (M?.dir === 'in' && M.kept && M.peer.open) tell(M.peer, { t: 'now', id: M.id, ready: !!M.player, blocked: !!M.blocked, ...M.player?.state() });
+  if (M?.dir === 'in' && M.kept && M.peer.open) tell(M.peer, { t: 'now', id: M.id, ready: !!M.player, blocked: !!M.blocked, lag: M.lag?.(), ...M.player?.state() });
 }
 setInterval(report, 1000);
 
@@ -834,6 +853,7 @@ function drawRemote() {
   const on = R.on, ready = !!remotePeer() && !!on?.ready;
   $('remote-title').textContent = clip(on?.title, 120) || R.title;
   $('remote-text').textContent = !remotePeer() ? `${R.who}에 다시 연결하는 중… 영상은 그대로 재생돼요.` : on?.blocked ? `YouTube에서만 나오는 영상이에요. ${R.who}에서 “YouTube에서 열기”를 눌러 주세요.` : `${R.who}에서 ${on?.paused ? '멈춰 있어요' : '재생 중'}`;
+  $('remote-lag').textContent = ready && on.lag ? `재생 진단: ${clip(on.lag, 200)}` : '';
   $('remote-body').className = ready ? '' : 'off';
   for (const id of ['seek', 'back', 'toggle', 'ahead', 'volume']) $(id).disabled = !ready;
   $('toggle').textContent = on?.paused ? '재생' : '일시정지';
