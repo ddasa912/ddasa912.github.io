@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>와이파이 도구</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23123c34'/%3E%3Cpath d='M7 14a13 13 0 0 1 18 0M11 18.5a7 7 0 0 1 10 0M16 23.5h.01' stroke='%23ffd23f' stroke-width='3.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  color-scheme:light dark;
+  --bg:#e9efed; --ink:#10261f; --soft:#546961; --deep:#123c34; --on-deep:#fff; --mark:#ffd23f; --on-mark:#2a2100; --focus:#10261f;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0d1815; --ink:#e6f0ec; --soft:#9bb0a8; --deep:#1d5447; --focus:#fff;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:980px;margin:0 auto;padding:max(28px,env(safe-area-inset-top)) 16px calc(40px + env(safe-area-inset-bottom))}
+h1,p{margin:0}
+h1{font-size:1.5rem;line-height:1.35;letter-spacing:-.01em}
+h1+p{color:var(--soft);margin-top:4px}
+nav{display:grid;gap:12px;margin-top:24px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+nav a{display:flex;align-items:center;gap:18px;min-height:120px;padding:20px;border-radius:14px;background:var(--deep);color:var(--on-deep);text-decoration:none;touch-action:manipulation;transition:background .15s,color .15s}
+nav svg{width:44px;height:44px;flex:none}
+nav b{display:block;font-size:1.25rem;line-height:1.35}
+nav span span{display:block;font-size:.925rem;opacity:.85;margin-top:2px}
+nav a:is(:focus-visible,:active){background:var(--mark);color:var(--on-mark)}
+nav a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}   /* TV 리모컨으로 고를 때 */
+@media(hover:hover){nav a:hover{background:var(--mark);color:var(--on-mark)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <h1>무엇을 보낼까요?</h1>
+  <p>같은 와이파이에 있는 두 기기에서 같은 버튼을 누르세요.</p>
+  <nav aria-label="도구">
+    <a href="airplay/">
+      <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 22H5V7h22v15h-4M16 18l7 8H9z"/></svg>
+      <span><b>와이파이 영상 보내기</b><span>영상이나 화면을 다른 기기에서 크게 재생해요.</span></span>
+    </a>
+    <a href="wifi-share/">
+      <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21V5m-6 6 6-6 6 6M5 20v7h22v-7"/></svg>
+      <span><b>와이파이 파일 전송</b><span>사진, 영상, 파일을 다른 기기로 옮겨요.</span></span>
+    </a>
+  </nav>
+</main>
+</body>
+</html>
