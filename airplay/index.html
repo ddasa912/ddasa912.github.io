@@ -62,13 +62,15 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 #sending{background:var(--deep);color:var(--on-deep);border-radius:14px;padding:18px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
 #sending p{font-size:.925rem;opacity:.85;margin-top:2px}
 #stage{position:fixed;inset:0;z-index:5;background:#000;color:#fff}
-#video{display:block;width:100%;height:100%;object-fit:contain}
+#view{position:absolute;left:50%;top:50%;overflow:hidden;transition:width .25s,height .25s}
+#video{position:absolute;display:block;object-fit:fill;transition:width .25s,height .25s,left .25s,top .25s}
+#stage{touch-action:manipulation;user-select:none;-webkit-user-select:none}
 #stage-msg{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;pointer-events:none}
 #stage-msg span{background:rgb(0 0 0 / .7);padding:12px 18px;border-radius:10px}
 #controls{position:absolute;inset:auto 0 0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px max(16px,env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:rgb(0 0 0 / .72);transition:opacity .2s}
 #controls b{flex:1 1 9em}
-@media(max-width:560px){#controls b{flex-basis:100%}#controls .btn{flex:1}}
-#controls .btn{border-color:rgb(255 255 255 / .4)}
+@media(max-width:560px){#controls b{flex-basis:100%}#controls .btn{flex:1 1 auto;padding:0 12px}}
+#controls .btn{white-space:nowrap;border-color:rgb(255 255 255 / .4)}
 #controls .btn.go{border-color:var(--mark)}
 #stage.idle{cursor:none} #stage.idle #controls:not(:focus-within){opacity:0;pointer-events:none}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -111,11 +113,13 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
   </div>
 </main>
 <div id="stage" hidden>
-  <video id="video" playsinline autoplay muted></video>
+  <div id="view"><video id="video" playsinline autoplay muted></video></div>
   <div id="stage-msg" role="status"><span id="stage-text"></span></div>
   <div id="controls">
     <b id="stage-name"></b>
     <button class="btn go" id="sound" type="button" hidden>소리 켜기</button>
+    <button class="btn" id="auto" type="button" aria-pressed="true">영상 자동 확대 켬</button>
+    <button class="btn" id="turn" type="button">돌리기</button>
     <button class="btn" id="full" type="button">전체 화면</button>
     <button class="btn" id="leave" type="button">그만 보기</button>
   </div>
@@ -427,7 +431,7 @@ function finish(msg, notify) {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   try { $('video').webkitDisplayingFullscreen && $('video').webkitExitFullscreen(); } catch {}
   $('video').srcObject = null; $('video').muted = true;
-  $('stage').hidden = true; $('sending').hidden = true;
+  $('stage').hidden = true; $('sending').hidden = true; resetView();
   showPeers(); awake();
   if (msg) toast(msg);
 }
@@ -438,6 +442,7 @@ function answerAsk(accept) {
   if (!s || s.dir !== 'in' || s.ok) return;
   if (!accept) { tell(s.peer, { t: 'no', id: s.id }); return finish(); }
   s.ok = true;
+  resetView(); clearInterval(watchTimer); watchTimer = setInterval(watch, TICK);
   $('ask').close(); document.title = '와이파이 화면 미러링';
   $('video').muted = false;
   s.timer = setTimeout(() => { if (M === s && !s.pc) finish('화면을 연결하지 못했어요.', true); }, 15000);
@@ -457,6 +462,7 @@ function drawStage() {
   $('stage-text').textContent = M.shaky ? '연결이 불안정해요. 다시 연결하는 중…' : '화면을 연결하는 중…';
   $('stage-msg').hidden = !!M.live && !M.shaky && $('video').readyState >= 2;
   $('sound').hidden = !M.audio || !$('video').muted;
+  layout();
 }
 let idleTimer;
 function wakeControls() {
@@ -468,7 +474,7 @@ $('video').onloadeddata = drawStage;
 $('sound').onclick = () => { $('video').muted = false; play(); };
 $('full').onclick = () => {
   if (document.fullscreenElement) return document.exitFullscreen();
-  if ($('stage').requestFullscreen) return $('stage').requestFullscreen().catch(() => toast('전체 화면을 열 수 없어요.'));
+  if ($('stage').requestFullscreen) return $('stage').requestFullscreen().then(layout, () => toast('전체 화면을 열 수 없어요.'));
   try { $('video').webkitEnterFullscreen(); } catch { toast('전체 화면을 열 수 없어요.'); }   // 아이폰
 };
 document.addEventListener('fullscreenchange', () => $('full').textContent = document.fullscreenElement ? '전체 화면 끝내기' : '전체 화면');
@@ -476,6 +482,120 @@ $('leave').onclick = () => finish('화면 보기를 멈췄어요.', true);
 $('yes').onclick = () => answerAsk(true);
 $('no').onclick = () => answerAsk(false);
 $('ask').addEventListener('cancel', e => { e.preventDefault(); answerAsk(false); });
+
+/* 영상 채우기
+   휴대폰 화면은 세로라서 그 안의 가로 영상이 작게 보인다. 받은 화면을 작게 줄여 살펴보고
+   영상이 있는 네모만 잘라 화면에 채운다. 찾는 방법은 두 가지다.
+   - 위아래(또는 양옆)가 검은 띠면 띠를 뺀 부분 (전체 화면 재생)
+   - 세로 화면에서 가로로 긴 네모만 계속 움직이면 그 부분 (앱 안에서 재생)
+   네모 바깥이 바뀌면(스크롤, 앱 전환) 바로 전체 화면으로 돌아간다. */
+const TICK = 400, KEEP = 9, SAMPLE = 240;   // KEEP: 최근 몇 번의 변화를 모아 볼지
+const eye = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+let watchTimer, view, autoZoom = true;
+function resetView() {
+  if (!M) clearInterval(watchTimer);
+  view = { crop: null, by: '', turn: 0, n: 0, prev: null, moved: null, lit: null, cand: null, same: 0, wide: null };
+}
+// 켜진 칸이 많은 줄이 이어진 가장 긴 구간
+function span(n, density, min) {
+  let best = [0, 0], from = -1, last = -9;
+  for (let i = 0; i < n; i++) if (density(i) > min) { if (i - last > 3) from = i; last = i; if (i + 1 - from > best[1] - best[0]) best = [from, i + 1]; }
+  return best;
+}
+function boxOf(at, w, h, rowMin, colMin) {
+  const n = view.n, on = i => at[i] && n - at[i] < KEEP;
+  const [y0, y1] = span(h, y => { let c = 0; for (let x = 0; x < w; x++) c += on(y * w + x); return c / w; }, rowMin);
+  if (y1 - y0 < 8) return null;
+  const [x0, x1] = span(w, x => { let c = 0; for (let y = y0; y < y1; y++) c += on(y * w + x); return c / (y1 - y0); }, colMin);
+  return x1 - x0 < 8 ? null : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+function outside(box, w, h, hit) {   // 네모 바깥에서 hit인 칸의 비율
+  let c = 0, all = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (x >= box.x - 3 && x < box.x + box.w + 3 && y >= box.y - 3 && y < box.y + box.h + 3) continue;
+    all++; c += hit(y * w + x);
+  }
+  return all ? c / all : 0;
+}
+function findVideo(w, h) {
+  const tall = h > w, ok = b => b.w / b.h >= 1.2 && b.w / b.h <= 2.6;
+  const recent = at => i => at[i] > 0 && view.n - at[i] < KEEP;
+  const lit = boxOf(view.lit, w, h, .03, .03);
+  if (lit && ok(lit) && lit.w * lit.h < w * h * .94 && Math.abs(2 * lit.y + lit.h - h) < h * .06 && Math.abs(2 * lit.x + lit.w - w) < w * .06
+    && outside(lit, w, h, recent(view.lit)) < .02) return { ...lit, by: 'bars' };
+  if (!tall) return null;
+  const move = boxOf(view.moved, w, h, .4, .3);
+  if (!move || move.w < w * .8 || outside(move, w, h, recent(view.moved)) > .03) return null;
+  move.x = 0; move.w = w;
+  const wide = w * 9 / 16;   // 가장자리가 잘 안 움직여도 16:9에 가까우면 딱 맞춘다
+  if (Math.abs(move.h - wide) < wide * .12) { move.y = Math.max(0, move.y + (move.h - wide) / 2); move.h = wide; }
+  return ok(move) ? { ...move, by: 'motion' } : null;
+}
+function watch() {
+  const v = $('video'), fw = v.videoWidth, fh = v.videoHeight;
+  if (!M?.live || v.readyState < 2 || !fw) return;
+  const k = SAMPLE / Math.max(fw, fh), w = Math.round(fw * k), h = Math.round(fh * k);
+  if (view.prev?.length !== w * h || view.w !== w) {   // 상대가 기기를 돌리면 처음부터 다시 본다
+    if (view.wide !== null && view.wide !== fw > fh) view.turn = 0;
+    Object.assign(view, { w, wide: fw > fh, crop: null, cand: null, same: 0, n: 0, prev: null, moved: new Uint32Array(w * h), lit: new Uint32Array(w * h) });
+    eye.canvas.width = w; eye.canvas.height = h;
+  }
+  if (!autoZoom || view.by === 'hand') return layout();
+  eye.drawImage(v, 0, 0, w, h);
+  const px = eye.getImageData(0, 0, w, h).data, now = new Uint8Array(w * h), prev = view.prev, n = ++view.n;
+  for (let i = 0; i < now.length; i++) {
+    now[i] = (px[i * 4] * 77 + px[i * 4 + 1] * 150 + px[i * 4 + 2] * 29) >> 8;
+    if (now[i] > 32) view.lit[i] = n;
+    if (prev && Math.abs(now[i] - prev[i]) > 14) view.moved[i] = n;
+  }
+  view.prev = now;
+  const box = findVideo(w, h), c = view.crop;
+  if (c) {
+    const cell = { x: c.x * w, y: c.y * h, w: c.w * w, h: c.h * h };
+    const left = view.by === 'bars' ? outside(cell, w, h, i => now[i] > 32) > .04 : outside(cell, w, h, i => view.moved[i] === n) > .06;
+    if (left) { view.crop = view.cand = null; view.same = 0; view.moved.fill(0); view.lit.fill(0); }
+    else if (box && box.by === view.by && box.w * box.h > cell.w * cell.h * 1.03) setCrop(box, w, h);
+  } else if (box) {
+    const o = view.cand, near = o && ['x', 'y', 'w', 'h'].every(a => Math.abs(o[a] - box[a]) <= 3);
+    view.same = near ? view.same + 1 : 0; view.cand = box;
+    if (view.same >= 3) setCrop(box, w, h);
+  } else { view.cand = null; view.same = 0; }
+  layout();
+}
+function setCrop(b, w, h) { view.crop = { x: b.x / w, y: b.y / h, w: b.w / w, h: b.h / h }; view.by = b.by; }
+function layout() {
+  const v = $('video'), fw = v.videoWidth, fh = v.videoHeight, side = view.turn % 180 !== 0;
+  $('auto').textContent = `영상 자동 확대 ${autoZoom ? '켬' : '끔'}`; $('auto').setAttribute('aria-pressed', autoZoom);
+  if (!fw || $('stage').hidden) return;
+  const W = side ? $('stage').clientHeight : $('stage').clientWidth, H = side ? $('stage').clientWidth : $('stage').clientHeight;
+  const fit = c => Math.min(W / (c.w * fw), H / (c.h * fh)), all = { x: 0, y: 0, w: 1, h: 1 };
+  const c = view.crop && fit(view.crop) > fit(all) * 1.05 ? view.crop : all, s = fit(c);
+  const box = $('view').style, pic = v.style;
+  box.width = c.w * fw * s + 'px'; box.height = c.h * fh * s + 'px';
+  box.transform = `translate(-50%, -50%) rotate(${view.turn}deg)`;
+  pic.width = fw * s + 'px'; pic.height = fh * s + 'px'; pic.left = -c.x * fw * s + 'px'; pic.top = -c.y * fh * s + 'px';
+  // 아이폰의 기본 전체 화면은 자르거나 돌린 모습을 유지하지 못한다
+  $('full').hidden = !$('stage').requestFullscreen && (c !== all || view.turn !== 0);
+}
+resetView();
+$('auto').onclick = () => { autoZoom = !autoZoom; const { turn } = view; resetView(); view.turn = turn; layout(); };
+$('turn').onclick = () => { view.turn = (view.turn + 90) % 360; layout(); };
+$('video').onresize = layout;
+addEventListener('resize', layout);
+document.addEventListener('fullscreenchange', layout);
+// 두 번 누르면 그 자리를 16:9로 확대하고, 확대된 상태면 전체로 돌아간다
+let tapAt = 0, tapX = 0, tapY = 0;
+$('view').onpointerup = e => {
+  const again = e.timeStamp - tapAt < 350 && Math.hypot(e.clientX - tapX, e.clientY - tapY) < 40;
+  tapAt = again ? 0 : e.timeStamp; tapX = e.clientX; tapY = e.clientY;
+  const fw = $('video').videoWidth, fh = $('video').videoHeight;
+  if (!again || !fw) return;
+  if (view.crop) { if (view.by !== 'hand') autoZoom = false; view.crop = null; view.by = ''; return layout(); }
+  const b = $('view').getBoundingClientRect(), dx = (e.clientX - b.left) / b.width, dy = (e.clientY - b.top) / b.height;
+  const [x, y] = { 0: [dx, dy], 90: [dy, 1 - dx], 180: [1 - dx, 1 - dy], 270: [1 - dy, dx] }[view.turn];
+  const w = fh > fw ? 1 : .5, h = Math.min(1, w * fw * 9 / 16 / fh), clamp = (p, d) => Math.max(0, Math.min(1 - d, p - d / 2));
+  view.crop = { x: clamp(x, w), y: clamp(y, h), w, h }; view.by = 'hand'; layout();
+};
 
 /* 보내는 쪽 */
 function drawSending() {
