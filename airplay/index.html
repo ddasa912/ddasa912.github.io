@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>와이파이 화면 미러링</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23123c34'/%3E%3Cpath d='M10 21H7V8h18v13h-3M16 18l6 7H10z' stroke='%23ffd23f' stroke-width='2.8' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  color-scheme:light dark;
+  --bg:#e9efed; --panel:#fff; --ink:#10261f; --soft:#546961; --line:#cdd9d5;
+  --deep:#123c34; --on-deep:#fff; --mark:#ffd23f; --on-mark:#2a2100; --bad:#b3341f; --good:#13714f;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0d1815; --panel:#16241f; --ink:#e6f0ec; --soft:#9bb0a8; --line:#2a3d36;
+  --deep:#1d5447; --on-deep:#fff; --bad:#ff9280; --good:#6fd6ae;
+}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
+main{max-width:980px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px calc(40px + env(safe-area-inset-bottom));display:grid;gap:28px}
+h1,h2,p{margin:0}
+h2{font-size:1.125rem;letter-spacing:-.01em}
+.me{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between}
+.me h1{font-size:1rem;font-weight:700}
+.me label{display:flex;align-items:center;gap:8px;color:var(--soft);font-size:.9rem}
+.me input{width:11.5em;min-height:44px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font-size:16px;font-weight:600}
+.layout{display:grid;gap:28px}
+@media(min-width:800px){.layout{grid-template-columns:minmax(0,1fr) 260px;align-items:start}}
+.stack{display:grid;gap:28px;min-width:0}
+.hint{color:var(--soft);font-size:.925rem;margin-top:2px}
+#peers{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr))}
+.peer{width:100%;min-height:84px;display:flex;align-items:center;gap:14px;text-align:left;padding:14px 16px;border:0;border-radius:14px;background:var(--deep);color:var(--on-deep);transition:background .15s,color .15s}
+.peer svg{width:34px;height:34px;flex:none}
+.peer b{display:block;font-size:1.0625rem;line-height:1.3}
+.peer span{font-size:.875rem;opacity:.82}
+.peer:disabled{background:var(--panel);color:var(--ink);cursor:default;border:1px solid var(--line)}
+@media(hover:hover){.peer:enabled:hover{background:var(--mark);color:var(--on-mark)}}
+.empty{margin-top:14px;padding:26px 20px;border:2px dashed var(--line);border-radius:14px}
+.empty p+p{color:var(--soft);font-size:.925rem;margin-top:4px}
+.join{background:var(--panel);border-radius:14px;padding:18px;display:grid;gap:12px}
+#qr{background:#fff;border-radius:8px;padding:10px;width:min(100%,190px)}
+#qr svg{display:block;width:100%;height:auto}
+.url{font-weight:700;user-select:all;-webkit-user-select:all}
+.state{font-size:.9rem;color:var(--soft)}
+.state.bad{color:var(--bad)} .state.good{color:var(--good)}
+.btn{min-height:48px;padding:0 20px;border-radius:10px;border:1px solid var(--line);background:transparent;font-weight:700}
+.btn.go{background:var(--mark);border-color:var(--mark);color:var(--on-mark)}
+dialog{border:0;border-radius:18px;padding:22px;width:min(440px,calc(100vw - 24px));background:var(--panel);color:var(--ink)}
+dialog::backdrop{background:rgb(4 18 14 / .6)}
+dialog h2{font-size:1.25rem;line-height:1.4}
+dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:560px){dialog{margin-bottom:calc(12px + env(safe-area-inset-bottom))}}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:10px;width:max-content;max-width:calc(100vw - 32px);font-size:.95rem}
+#offline{background:var(--bad);color:var(--bg);padding:10px 16px;text-align:center;font-weight:600}
+.note{background:var(--panel);border-radius:14px;padding:16px 18px;display:grid;gap:4px}
+.note p{color:var(--soft);font-size:.925rem}
+#sending{background:var(--deep);color:var(--on-deep);border-radius:14px;padding:18px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
+#sending p{font-size:.925rem;opacity:.85;margin-top:2px}
+#stage{position:fixed;inset:0;z-index:5;background:#000;color:#fff}
+#video{display:block;width:100%;height:100%;object-fit:contain}
+#stage-msg{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;pointer-events:none}
+#stage-msg span{background:rgb(0 0 0 / .7);padding:12px 18px;border-radius:10px}
+#controls{position:absolute;inset:auto 0 0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px max(16px,env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:rgb(0 0 0 / .72);transition:opacity .2s}
+#controls b{flex:1 1 9em}
+@media(max-width:560px){#controls b{flex-basis:100%}#controls .btn{flex:1}}
+#controls .btn{border-color:rgb(255 255 255 / .4)}
+#controls .btn.go{border-color:var(--mark)}
+#stage.idle{cursor:none} #stage.idle #controls:not(:focus-within){opacity:0;pointer-events:none}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="offline" role="status" hidden>기기를 찾는 중계소에 연결하지 못했어요. 다시 시도하는 중…</div>
+<main>
+  <div class="me">
+    <h1>와이파이 화면 미러링</h1>
+    <label>내 기기 이름 <input id="name" maxlength="24" autocomplete="off" enterkeyhint="done"></label>
+  </div>
+  <div class="layout">
+    <div class="stack">
+      <section id="sending" aria-live="polite" hidden>
+        <div><h2 id="send-title"></h2><p id="send-text"></p></div>
+        <button class="btn go" id="send-stop" type="button">그만 보내기</button>
+      </section>
+      <section aria-labelledby="h-peers">
+        <h2 id="h-peers">같은 와이파이의 기기</h2>
+        <p class="hint" id="peer-hint" hidden>내 화면을 보여줄 기기를 누르세요.</p>
+        <ul id="peers"></ul>
+        <div class="empty" id="empty"><p><b id="empty-title">아직 다른 기기가 없어요.</b></p><p id="empty-text">다른 기기에서 이 페이지를 열면 몇 초 안에 여기에 나타납니다.</p></div>
+      </section>
+      <section class="note" id="support" hidden>
+        <h2>이 기기는 화면을 받기만 할 수 있어요</h2>
+        <p id="support-text"></p>
+      </section>
+    </div>
+    <aside class="join" id="join" hidden>
+      <h2>다른 기기 연결</h2>
+      <div id="qr"></div>
+      <p class="hint">같은 와이파이에서 카메라로 찍거나 주소를 입력하세요. 화면은 기기끼리 직접 오갑니다.</p>
+      <p class="url" id="url"></p>
+    </aside>
+    <aside class="join" id="local" hidden>
+      <h2>다른 기기 연결</h2>
+      <p class="hint">지금은 파일로 열려 있어요. 이 파일을 웹에 올리면 휴대폰에서 찍어 바로 접속할 QR 코드가 여기에 나타납니다.</p>
+    </aside>
+  </div>
+</main>
+<div id="stage" hidden>
+  <video id="video" playsinline autoplay muted></video>
+  <div id="stage-msg" role="status"><span id="stage-text"></span></div>
+  <div id="controls">
+    <b id="stage-name"></b>
+    <button class="btn go" id="sound" type="button" hidden>소리 켜기</button>
+    <button class="btn" id="full" type="button">전체 화면</button>
+    <button class="btn" id="leave" type="button">그만 보기</button>
+  </div>
+</div>
+<dialog id="ask" aria-labelledby="ask-title">
+  <h2 id="ask-title"></h2>
+  <p>수락하면 상대 화면이 이 기기에 나옵니다.</p>
+  <div class="row"><button class="btn" id="no">거절</button><button class="btn go" id="yes">보기</button></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script>/* qrcode-generator 1.4.4, (c) Kazuhiko Arase, MIT */
+var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],f={},c=function(t,r){o=function(t){for(var r=new Array(t),e=0;e<t;e+=1){r[e]=new Array(t);for(var n=0;n<t;n+=1)r[e][n]=null}return r}(i=4*e+17),l(0,0),l(i-7,0),l(0,i-7),s(),h(),d(t,r),e>=7&&v(t),null==a&&(a=p(e,n,u)),w(a,r)},l=function(t,r){for(var e=-1;e<=7;e+=1)if(!(t+e<=-1||i<=t+e))for(var n=-1;n<=7;n+=1)r+n<=-1||i<=r+n||(o[t+e][r+n]=0<=e&&e<=6&&(0==n||6==n)||0<=n&&n<=6&&(0==e||6==e)||2<=e&&e<=4&&2<=n&&n<=4)},h=function(){for(var t=8;t<i-8;t+=1)null==o[t][6]&&(o[t][6]=t%2==0);for(var r=8;r<i-8;r+=1)null==o[6][r]&&(o[6][r]=r%2==0)},s=function(){for(var t=B.getPatternPosition(e),r=0;r<t.length;r+=1)for(var n=0;n<t.length;n+=1){var i=t[r],a=t[n];if(null==o[i][a])for(var u=-2;u<=2;u+=1)for(var f=-2;f<=2;f+=1)o[i+u][a+f]=-2==u||2==u||-2==f||2==f||0==u&&0==f}},v=function(t){for(var r=B.getBCHTypeNumber(e),n=0;n<18;n+=1){var a=!t&&1==(r>>n&1);o[Math.floor(n/3)][n%3+i-8-3]=a}for(n=0;n<18;n+=1){a=!t&&1==(r>>n&1);o[n%3+i-8-3][Math.floor(n/3)]=a}},d=function(t,r){for(var e=n<<3|r,a=B.getBCHTypeInfo(e),u=0;u<15;u+=1){var f=!t&&1==(a>>u&1);u<6?o[u][8]=f:u<8?o[u+1][8]=f:o[i-15+u][8]=f}for(u=0;u<15;u+=1){f=!t&&1==(a>>u&1);u<8?o[8][i-u-1]=f:u<9?o[8][15-u-1+1]=f:o[8][15-u-1]=f}o[i-8][8]=!t},w=function(t,r){for(var e=-1,n=i-1,a=7,u=0,f=B.getMaskFunction(r),c=i-1;c>0;c-=2)for(6==c&&(c-=1);;){for(var g=0;g<2;g+=1)if(null==o[n][c-g]){var l=!1;u<t.length&&(l=1==(t[u]>>>a&1)),f(n,c-g)&&(l=!l),o[n][c-g]=l,-1==(a-=1)&&(u+=1,a=7)}if((n+=e)<0||i<=n){n-=e,e=-e;break}}},p=function(t,r,e){for(var n=A.getRSBlocks(t,r),o=b(),i=0;i<e.length;i+=1){var a=e[i];o.put(a.getMode(),4),o.put(a.getLength(),B.getLengthInBits(a.getMode(),t)),a.write(o)}var u=0;for(i=0;i<n.length;i+=1)u+=n[i].dataCount;if(o.getLengthInBits()>8*u)throw"code length overflow. ("+o.getLengthInBits()+">"+8*u+")";for(o.getLengthInBits()+4<=8*u&&o.put(0,4);o.getLengthInBits()%8!=0;)o.putBit(!1);for(;!(o.getLengthInBits()>=8*u||(o.put(236,8),o.getLengthInBits()>=8*u));)o.put(17,8);return function(t,r){for(var e=0,n=0,o=0,i=new Array(r.length),a=new Array(r.length),u=0;u<r.length;u+=1){var f=r[u].dataCount,c=r[u].totalCount-f;n=Math.max(n,f),o=Math.max(o,c),i[u]=new Array(f);for(var g=0;g<i[u].length;g+=1)i[u][g]=255&t.getBuffer()[g+e];e+=f;var l=B.getErrorCorrectPolynomial(c),h=k(i[u],l.getLength()-1).mod(l);for(a[u]=new Array(l.getLength()-1),g=0;g<a[u].length;g+=1){var s=g+h.getLength()-a[u].length;a[u][g]=s>=0?h.getAt(s):0}}var v=0;for(g=0;g<r.length;g+=1)v+=r[g].totalCount;var d=new Array(v),w=0;for(g=0;g<n;g+=1)for(u=0;u<r.length;u+=1)g<i[u].length&&(d[w]=i[u][g],w+=1);for(g=0;g<o;g+=1)for(u=0;u<r.length;u+=1)g<a[u].length&&(d[w]=a[u][g],w+=1);return d}(o,n)};f.addData=function(t,r){var e=null;switch(r=r||"Byte"){case"Numeric":e=M(t);break;case"Alphanumeric":e=x(t);break;case"Byte":e=m(t);break;case"Kanji":e=L(t);break;default:throw"mode:"+r}u.push(e),a=null},f.isDark=function(t,r){if(t<0||i<=t||r<0||i<=r)throw t+","+r;return o[t][r]},f.getModuleCount=function(){return i},f.make=function(){if(e<1){for(var t=1;t<40;t++){for(var r=A.getRSBlocks(t,n),o=b(),i=0;i<u.length;i++){var a=u[i];o.put(a.getMode(),4),o.put(a.getLength(),B.getLengthInBits(a.getMode(),t)),a.write(o)}var g=0;for(i=0;i<r.length;i++)g+=r[i].dataCount;if(o.getLengthInBits()<=8*g)break}e=t}c(!1,function(){for(var t=0,r=0,e=0;e<8;e+=1){c(!0,e);var n=B.getLostPoint(f);(0==e||t>n)&&(t=n,r=e)}return r}())},f.createTableTag=function(t,r){t=t||2;var e="";e+='<table style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: "+(r=void 0===r?4*t:r)+"px;",e+='">',e+="<tbody>";for(var n=0;n<f.getModuleCount();n+=1){e+="<tr>";for(var o=0;o<f.getModuleCount();o+=1)e+='<td style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: 0px;",e+=" width: "+t+"px;",e+=" height: "+t+"px;",e+=" background-color: ",e+=f.isDark(n,o)?"#000000":"#ffffff",e+=";",e+='"/>';e+="</tr>"}return e+="</tbody>",e+="</table>"},f.createSvgTag=function(t,r,e,n){var o={};"object"==typeof arguments[0]&&(t=(o=arguments[0]).cellSize,r=o.margin,e=o.alt,n=o.title),t=t||2,r=void 0===r?4*t:r,(e="string"==typeof e?{text:e}:e||{}).text=e.text||null,e.id=e.text?e.id||"qrcode-description":null,(n="string"==typeof n?{text:n}:n||{}).text=n.text||null,n.id=n.text?n.id||"qrcode-title":null;var i,a,u,c,g=f.getModuleCount()*t+2*r,l="";for(c="l"+t+",0 0,"+t+" -"+t+",0 0,-"+t+"z ",l+='<svg version="1.1" xmlns="http://www.w3.org/2000/svg"',l+=o.scalable?"":' width="'+g+'px" height="'+g+'px"',l+=' viewBox="0 0 '+g+" "+g+'" ',l+=' preserveAspectRatio="xMinYMin meet"',l+=n.text||e.text?' role="img" aria-labelledby="'+y([n.id,e.id].join(" ").trim())+'"':"",l+=">",l+=n.text?'<title id="'+y(n.id)+'">'+y(n.text)+"</title>":"",l+=e.text?'<description id="'+y(e.id)+'">'+y(e.text)+"</description>":"",l+='<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>',l+='<path d="',a=0;a<f.getModuleCount();a+=1)for(u=a*t+r,i=0;i<f.getModuleCount();i+=1)f.isDark(a,i)&&(l+="M"+(i*t+r)+","+u+c);return l+='" stroke="transparent" fill="black"/>',l+="</svg>"},f.createDataURL=function(t,r){t=t||2,r=void 0===r?4*t:r;var e=f.getModuleCount()*t+2*r,n=r,o=e-r;return I(e,e,function(r,e){if(n<=r&&r<o&&n<=e&&e<o){var i=Math.floor((r-n)/t),a=Math.floor((e-n)/t);return f.isDark(a,i)?0:1}return 1})},f.createImgTag=function(t,r,e){t=t||2,r=void 0===r?4*t:r;var n=f.getModuleCount()*t+2*r,o="";return o+="<img",o+=' src="',o+=f.createDataURL(t,r),o+='"',o+=' width="',o+=n,o+='"',o+=' height="',o+=n,o+='"',e&&(o+=' alt="',o+=y(e),o+='"'),o+="/>"};var y=function(t){for(var r="",e=0;e<t.length;e+=1){var n=t.charAt(e);switch(n){case"<":r+="&lt;";break;case">":r+="&gt;";break;case"&":r+="&amp;";break;case'"':r+="&quot;";break;default:r+=n}}return r};return f.createASCII=function(t,r){if((t=t||1)<2)return function(t){t=void 0===t?2:t;var r,e,n,o,i,a=1*f.getModuleCount()+2*t,u=t,c=a-t,g={"██":"█","█ ":"▀"," █":"▄","  ":" "},l={"██":"▀","█ ":"▀"," █":" ","  ":" "},h="";for(r=0;r<a;r+=2){for(n=Math.floor((r-u)/1),o=Math.floor((r+1-u)/1),e=0;e<a;e+=1)i="█",u<=e&&e<c&&u<=r&&r<c&&f.isDark(n,Math.floor((e-u)/1))&&(i=" "),u<=e&&e<c&&u<=r+1&&r+1<c&&f.isDark(o,Math.floor((e-u)/1))?i+=" ":i+="█",h+=t<1&&r+1>=c?l[i]:g[i];h+="\n"}return a%2&&t>0?h.substring(0,h.length-a-1)+Array(a+1).join("▀"):h.substring(0,h.length-1)}(r);t-=1,r=void 0===r?2*t:r;var e,n,o,i,a=f.getModuleCount()*t+2*r,u=r,c=a-r,g=Array(t+1).join("██"),l=Array(t+1).join("  "),h="",s="";for(e=0;e<a;e+=1){for(o=Math.floor((e-u)/t),s="",n=0;n<a;n+=1)i=1,u<=n&&n<c&&u<=e&&e<c&&f.isDark(o,Math.floor((n-u)/t))&&(i=0),s+=i?g:l;for(o=0;o<t;o+=1)h+=s+"\n"}return h.substring(0,h.length-1)},f.renderTo2dContext=function(t,r){r=r||2;for(var e=f.getModuleCount(),n=0;n<e;n++)for(var o=0;o<e;o++)t.fillStyle=f.isDark(n,o)?"black":"white",t.fillRect(n*r,o*r,r,r)},f};t.stringToBytes=(t.stringToBytesFuncs={default:function(t){for(var r=[],e=0;e<t.length;e+=1){var n=t.charCodeAt(e);r.push(255&n)}return r}}).default,t.createStringToBytes=function(t,r){var e=function(){for(var e=S(t),n=function(){var t=e.read();if(-1==t)throw"eof";return t},o=0,i={};;){var a=e.read();if(-1==a)break;var u=n(),f=n()<<8|n();i[String.fromCharCode(a<<8|u)]=f,o+=1}if(o!=r)throw o+" != "+r;return i}(),n="?".charCodeAt(0);return function(t){for(var r=[],o=0;o<t.length;o+=1){var i=t.charCodeAt(o);if(i<128)r.push(i);else{var a=e[t.charAt(o)];"number"==typeof a?(255&a)==a?r.push(a):(r.push(a>>>8),r.push(255&a)):r.push(n)}}return r}};var r,e,n,o,i,a=1,u=2,f=4,c=8,g={L:1,M:0,Q:3,H:2},l=0,h=1,s=2,v=3,d=4,w=5,p=6,y=7,B=(r=[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]],e=1335,n=7973,i=function(t){for(var r=0;0!=t;)r+=1,t>>>=1;return r},(o={}).getBCHTypeInfo=function(t){for(var r=t<<10;i(r)-i(e)>=0;)r^=e<<i(r)-i(e);return 21522^(t<<10|r)},o.getBCHTypeNumber=function(t){for(var r=t<<12;i(r)-i(n)>=0;)r^=n<<i(r)-i(n);return t<<12|r},o.getPatternPosition=function(t){return r[t-1]},o.getMaskFunction=function(t){switch(t){case l:return function(t,r){return(t+r)%2==0};case h:return function(t,r){return t%2==0};case s:return function(t,r){return r%3==0};case v:return function(t,r){return(t+r)%3==0};case d:return function(t,r){return(Math.floor(t/2)+Math.floor(r/3))%2==0};case w:return function(t,r){return t*r%2+t*r%3==0};case p:return function(t,r){return(t*r%2+t*r%3)%2==0};case y:return function(t,r){return(t*r%3+(t+r)%2)%2==0};default:throw"bad maskPattern:"+t}},o.getErrorCorrectPolynomial=function(t){for(var r=k([1],0),e=0;e<t;e+=1)r=r.multiply(k([1,C.gexp(e)],0));return r},o.getLengthInBits=function(t,r){if(1<=r&&r<10)switch(t){case a:return 10;case u:return 9;case f:case c:return 8;default:throw"mode:"+t}else if(r<27)switch(t){case a:return 12;case u:return 11;case f:return 16;case c:return 10;default:throw"mode:"+t}else{if(!(r<41))throw"type:"+r;switch(t){case a:return 14;case u:return 13;case f:return 16;case c:return 12;default:throw"mode:"+t}}},o.getLostPoint=function(t){for(var r=t.getModuleCount(),e=0,n=0;n<r;n+=1)for(var o=0;o<r;o+=1){for(var i=0,a=t.isDark(n,o),u=-1;u<=1;u+=1)if(!(n+u<0||r<=n+u))for(var f=-1;f<=1;f+=1)o+f<0||r<=o+f||0==u&&0==f||a==t.isDark(n+u,o+f)&&(i+=1);i>5&&(e+=3+i-5)}for(n=0;n<r-1;n+=1)for(o=0;o<r-1;o+=1){var c=0;t.isDark(n,o)&&(c+=1),t.isDark(n+1,o)&&(c+=1),t.isDark(n,o+1)&&(c+=1),t.isDark(n+1,o+1)&&(c+=1),0!=c&&4!=c||(e+=3)}for(n=0;n<r;n+=1)for(o=0;o<r-6;o+=1)t.isDark(n,o)&&!t.isDark(n,o+1)&&t.isDark(n,o+2)&&t.isDark(n,o+3)&&t.isDark(n,o+4)&&!t.isDark(n,o+5)&&t.isDark(n,o+6)&&(e+=40);for(o=0;o<r;o+=1)for(n=0;n<r-6;n+=1)t.isDark(n,o)&&!t.isDark(n+1,o)&&t.isDark(n+2,o)&&t.isDark(n+3,o)&&t.isDark(n+4,o)&&!t.isDark(n+5,o)&&t.isDark(n+6,o)&&(e+=40);var g=0;for(o=0;o<r;o+=1)for(n=0;n<r;n+=1)t.isDark(n,o)&&(g+=1);return e+=Math.abs(100*g/r/r-50)/5*10},o),C=function(){for(var t=new Array(256),r=new Array(256),e=0;e<8;e+=1)t[e]=1<<e;for(e=8;e<256;e+=1)t[e]=t[e-4]^t[e-5]^t[e-6]^t[e-8];for(e=0;e<255;e+=1)r[t[e]]=e;var n={glog:function(t){if(t<1)throw"glog("+t+")";return r[t]},gexp:function(r){for(;r<0;)r+=255;for(;r>=256;)r-=255;return t[r]}};return n}();function k(t,r){if(void 0===t.length)throw t.length+"/"+r;var e=function(){for(var e=0;e<t.length&&0==t[e];)e+=1;for(var n=new Array(t.length-e+r),o=0;o<t.length-e;o+=1)n[o]=t[o+e];return n}(),n={getAt:function(t){return e[t]},getLength:function(){return e.length},multiply:function(t){for(var r=new Array(n.getLength()+t.getLength()-1),e=0;e<n.getLength();e+=1)for(var o=0;o<t.getLength();o+=1)r[e+o]^=C.gexp(C.glog(n.getAt(e))+C.glog(t.getAt(o)));return k(r,0)},mod:function(t){if(n.getLength()-t.getLength()<0)return n;for(var r=C.glog(n.getAt(0))-C.glog(t.getAt(0)),e=new Array(n.getLength()),o=0;o<n.getLength();o+=1)e[o]=n.getAt(o);for(o=0;o<t.getLength();o+=1)e[o]^=C.gexp(C.glog(t.getAt(o))+r);return k(e,0).mod(t)}};return n}var A=function(){var t=[[1,26,19],[1,26,16],[1,26,13],[1,26,9],[1,44,34],[1,44,28],[1,44,22],[1,44,16],[1,70,55],[1,70,44],[2,35,17],[2,35,13],[1,100,80],[2,50,32],[2,50,24],[4,25,9],[1,134,108],[2,67,43],[2,33,15,2,34,16],[2,33,11,2,34,12],[2,86,68],[4,43,27],[4,43,19],[4,43,15],[2,98,78],[4,49,31],[2,32,14,4,33,15],[4,39,13,1,40,14],[2,121,97],[2,60,38,2,61,39],[4,40,18,2,41,19],[4,40,14,2,41,15],[2,146,116],[3,58,36,2,59,37],[4,36,16,4,37,17],[4,36,12,4,37,13],[2,86,68,2,87,69],[4,69,43,1,70,44],[6,43,19,2,44,20],[6,43,15,2,44,16],[4,101,81],[1,80,50,4,81,51],[4,50,22,4,51,23],[3,36,12,8,37,13],[2,116,92,2,117,93],[6,58,36,2,59,37],[4,46,20,6,47,21],[7,42,14,4,43,15],[4,133,107],[8,59,37,1,60,38],[8,44,20,4,45,21],[12,33,11,4,34,12],[3,145,115,1,146,116],[4,64,40,5,65,41],[11,36,16,5,37,17],[11,36,12,5,37,13],[5,109,87,1,110,88],[5,65,41,5,66,42],[5,54,24,7,55,25],[11,36,12,7,37,13],[5,122,98,1,123,99],[7,73,45,3,74,46],[15,43,19,2,44,20],[3,45,15,13,46,16],[1,135,107,5,136,108],[10,74,46,1,75,47],[1,50,22,15,51,23],[2,42,14,17,43,15],[5,150,120,1,151,121],[9,69,43,4,70,44],[17,50,22,1,51,23],[2,42,14,19,43,15],[3,141,113,4,142,114],[3,70,44,11,71,45],[17,47,21,4,48,22],[9,39,13,16,40,14],[3,135,107,5,136,108],[3,67,41,13,68,42],[15,54,24,5,55,25],[15,43,15,10,44,16],[4,144,116,4,145,117],[17,68,42],[17,50,22,6,51,23],[19,46,16,6,47,17],[2,139,111,7,140,112],[17,74,46],[7,54,24,16,55,25],[34,37,13],[4,151,121,5,152,122],[4,75,47,14,76,48],[11,54,24,14,55,25],[16,45,15,14,46,16],[6,147,117,4,148,118],[6,73,45,14,74,46],[11,54,24,16,55,25],[30,46,16,2,47,17],[8,132,106,4,133,107],[8,75,47,13,76,48],[7,54,24,22,55,25],[22,45,15,13,46,16],[10,142,114,2,143,115],[19,74,46,4,75,47],[28,50,22,6,51,23],[33,46,16,4,47,17],[8,152,122,4,153,123],[22,73,45,3,74,46],[8,53,23,26,54,24],[12,45,15,28,46,16],[3,147,117,10,148,118],[3,73,45,23,74,46],[4,54,24,31,55,25],[11,45,15,31,46,16],[7,146,116,7,147,117],[21,73,45,7,74,46],[1,53,23,37,54,24],[19,45,15,26,46,16],[5,145,115,10,146,116],[19,75,47,10,76,48],[15,54,24,25,55,25],[23,45,15,25,46,16],[13,145,115,3,146,116],[2,74,46,29,75,47],[42,54,24,1,55,25],[23,45,15,28,46,16],[17,145,115],[10,74,46,23,75,47],[10,54,24,35,55,25],[19,45,15,35,46,16],[17,145,115,1,146,116],[14,74,46,21,75,47],[29,54,24,19,55,25],[11,45,15,46,46,16],[13,145,115,6,146,116],[14,74,46,23,75,47],[44,54,24,7,55,25],[59,46,16,1,47,17],[12,151,121,7,152,122],[12,75,47,26,76,48],[39,54,24,14,55,25],[22,45,15,41,46,16],[6,151,121,14,152,122],[6,75,47,34,76,48],[46,54,24,10,55,25],[2,45,15,64,46,16],[17,152,122,4,153,123],[29,74,46,14,75,47],[49,54,24,10,55,25],[24,45,15,46,46,16],[4,152,122,18,153,123],[13,74,46,32,75,47],[48,54,24,14,55,25],[42,45,15,32,46,16],[20,147,117,4,148,118],[40,75,47,7,76,48],[43,54,24,22,55,25],[10,45,15,67,46,16],[19,148,118,6,149,119],[18,75,47,31,76,48],[34,54,24,34,55,25],[20,45,15,61,46,16]],r=function(t,r){var e={};return e.totalCount=t,e.dataCount=r,e},e={};return e.getRSBlocks=function(e,n){var o=function(r,e){switch(e){case g.L:return t[4*(r-1)+0];case g.M:return t[4*(r-1)+1];case g.Q:return t[4*(r-1)+2];case g.H:return t[4*(r-1)+3];default:return}}(e,n);if(void 0===o)throw"bad rs block @ typeNumber:"+e+"/errorCorrectionLevel:"+n;for(var i=o.length/3,a=[],u=0;u<i;u+=1)for(var f=o[3*u+0],c=o[3*u+1],l=o[3*u+2],h=0;h<f;h+=1)a.push(r(c,l));return a},e}(),b=function(){var t=[],r=0,e={getBuffer:function(){return t},getAt:function(r){var e=Math.floor(r/8);return 1==(t[e]>>>7-r%8&1)},put:function(t,r){for(var n=0;n<r;n+=1)e.putBit(1==(t>>>r-n-1&1))},getLengthInBits:function(){return r},putBit:function(e){var n=Math.floor(r/8);t.length<=n&&t.push(0),e&&(t[n]|=128>>>r%8),r+=1}};return e},M=function(t){var r=a,e=t,n={getMode:function(){return r},getLength:function(t){return e.length},write:function(t){for(var r=e,n=0;n+2<r.length;)t.put(o(r.substring(n,n+3)),10),n+=3;n<r.length&&(r.length-n==1?t.put(o(r.substring(n,n+1)),4):r.length-n==2&&t.put(o(r.substring(n,n+2)),7))}},o=function(t){for(var r=0,e=0;e<t.length;e+=1)r=10*r+i(t.charAt(e));return r},i=function(t){if("0"<=t&&t<="9")return t.charCodeAt(0)-"0".charCodeAt(0);throw"illegal char :"+t};return n},x=function(t){var r=u,e=t,n={getMode:function(){return r},getLength:function(t){return e.length},write:function(t){for(var r=e,n=0;n+1<r.length;)t.put(45*o(r.charAt(n))+o(r.charAt(n+1)),11),n+=2;n<r.length&&t.put(o(r.charAt(n)),6)}},o=function(t){if("0"<=t&&t<="9")return t.charCodeAt(0)-"0".charCodeAt(0);if("A"<=t&&t<="Z")return t.charCodeAt(0)-"A".charCodeAt(0)+10;switch(t){case" ":return 36;case"$":return 37;case"%":return 38;case"*":return 39;case"+":return 40;case"-":return 41;case".":return 42;case"/":return 43;case":":return 44;default:throw"illegal char :"+t}};return n},m=function(r){var e=f,n=t.stringToBytes(r),o={getMode:function(){return e},getLength:function(t){return n.length},write:function(t){for(var r=0;r<n.length;r+=1)t.put(n[r],8)}};return o},L=function(r){var e=c,n=t.stringToBytesFuncs.SJIS;if(!n)throw"sjis not supported.";!function(){var t=n("友");if(2!=t.length||38726!=(t[0]<<8|t[1]))throw"sjis not supported."}();var o=n(r),i={getMode:function(){return e},getLength:function(t){return~~(o.length/2)},write:function(t){for(var r=o,e=0;e+1<r.length;){var n=(255&r[e])<<8|255&r[e+1];if(33088<=n&&n<=40956)n-=33088;else{if(!(57408<=n&&n<=60351))throw"illegal char at "+(e+1)+"/"+n;n-=49472}n=192*(n>>>8&255)+(255&n),t.put(n,13),e+=2}if(e<r.length)throw"illegal char at "+(e+1)}};return i},D=function(){var t=[],r={writeByte:function(r){t.push(255&r)},writeShort:function(t){r.writeByte(t),r.writeByte(t>>>8)},writeBytes:function(t,e,n){e=e||0,n=n||t.length;for(var o=0;o<n;o+=1)r.writeByte(t[o+e])},writeString:function(t){for(var e=0;e<t.length;e+=1)r.writeByte(t.charCodeAt(e))},toByteArray:function(){return t},toString:function(){var r="";r+="[";for(var e=0;e<t.length;e+=1)e>0&&(r+=","),r+=t[e];return r+="]"}};return r},S=function(t){var r=t,e=0,n=0,o=0,i={read:function(){for(;o<8;){if(e>=r.length){if(0==o)return-1;throw"unexpected end of file./"+o}var t=r.charAt(e);if(e+=1,"="==t)return o=0,-1;t.match(/^\s$/)||(n=n<<6|a(t.charCodeAt(0)),o+=6)}var i=n>>>o-8&255;return o-=8,i}},a=function(t){if(65<=t&&t<=90)return t-65;if(97<=t&&t<=122)return t-97+26;if(48<=t&&t<=57)return t-48+52;if(43==t)return 62;if(47==t)return 63;throw"c:"+t};return i},I=function(t,r,e){for(var n=function(t,r){var e=t,n=r,o=new Array(t*r),i={setPixel:function(t,r,n){o[r*e+t]=n},write:function(t){t.writeString("GIF87a"),t.writeShort(e),t.writeShort(n),t.writeByte(128),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(255),t.writeByte(255),t.writeByte(255),t.writeString(","),t.writeShort(0),t.writeShort(0),t.writeShort(e),t.writeShort(n),t.writeByte(0);var r=a(2);t.writeByte(2);for(var o=0;r.length-o>255;)t.writeByte(255),t.writeBytes(r,o,255),o+=255;t.writeByte(r.length-o),t.writeBytes(r,o,r.length-o),t.writeByte(0),t.writeString(";")}},a=function(t){for(var r=1<<t,e=1+(1<<t),n=t+1,i=u(),a=0;a<r;a+=1)i.add(String.fromCharCode(a));i.add(String.fromCharCode(r)),i.add(String.fromCharCode(e));var f,c,g,l=D(),h=(f=l,c=0,g=0,{write:function(t,r){if(t>>>r!=0)throw"length over";for(;c+r>=8;)f.writeByte(255&(t<<c|g)),r-=8-c,t>>>=8-c,g=0,c=0;g|=t<<c,c+=r},flush:function(){c>0&&f.writeByte(g)}});h.write(r,n);var s=0,v=String.fromCharCode(o[s]);for(s+=1;s<o.length;){var d=String.fromCharCode(o[s]);s+=1,i.contains(v+d)?v+=d:(h.write(i.indexOf(v),n),i.size()<4095&&(i.size()==1<<n&&(n+=1),i.add(v+d)),v=d)}return h.write(i.indexOf(v),n),h.write(e,n),h.flush(),l.toByteArray()},u=function(){var t={},r=0,e={add:function(n){if(e.contains(n))throw"dup key:"+n;t[n]=r,r+=1},size:function(){return r},indexOf:function(r){return t[r]},contains:function(r){return void 0!==t[r]}};return e};return i}(t,r),o=0;o<r;o+=1)for(var i=0;i<t;i+=1)n.setPixel(i,o,e(i,o));var a=D();n.write(a);for(var u=function(){var t=0,r=0,e=0,n="",o={},i=function(t){n+=String.fromCharCode(a(63&t))},a=function(t){if(t<0);else{if(t<26)return 65+t;if(t<52)return t-26+97;if(t<62)return t-52+48;if(62==t)return 43;if(63==t)return 47}throw"n:"+t};return o.writeByte=function(n){for(t=t<<8|255&n,r+=8,e+=1;r>=6;)i(t>>>r-6),r-=6},o.flush=function(){if(r>0&&(i(t<<6-r),t=0,r=0),e%3!=0)for(var o=3-e%3,a=0;a<o;a+=1)n+="="},o.toString=function(){return n},o}(),f=a.toByteArray(),c=0;c<f.length;c+=1)u.writeByte(f[c]);return u.flush(),"data:image/gif;base64,"+u};return t}();qrcode.stringToBytesFuncs["UTF-8"]=function(t){return function(t){for(var r=[],e=0;e<t.length;e++){var n=t.charCodeAt(e);n<128?r.push(n):n<2048?r.push(192|n>>6,128|63&n):n<55296||n>=57344?r.push(224|n>>12,128|n>>6&63,128|63&n):(e++,n=65536+((1023&n)<<10|1023&t.charCodeAt(e)),r.push(240|n>>18,128|n>>12&63,128|n>>6&63,128|63&n))}return r}(t)},function(t){"function"==typeof define&&define.amd?define([],t):"object"==typeof exports&&(module.exports=t())}(function(){return qrcode});</script>
+<script>
+'use strict';
+/* 서버 없이 동작하는 구조 (기기 찾기는 ../wifi-share 와 같은 방식)
+   1) 공인 IP를 알아내 같은 공유기를 쓰는 기기끼리 같은 "만남 장소"를 정한다.
+   2) 공개 MQTT 중계소로는 연결 정보(암호화)만 교환한다.
+   3) 이후 화면과 소리는 WebRTC로 기기끼리 직접 오간다. 중계 서버(TURN)는 쓰지 않는다. */
+const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
+const STUN = ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'];
+const IP_API = 'https://api.ipify.org';
+
+const $ = id => document.getElementById(id);
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const rand = (n = 12) => hex(crypto.getRandomValues(new Uint8Array(n)));
+const store = {
+  get(s, k) { try { return window[s].getItem(k); } catch { return null; } },
+  set(s, k, v) { try { window[s].setItem(k, v); } catch {} },
+};
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, n);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let toastTimer;
+function toast(msg) { $('toast').textContent = msg; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4500); }
+
+const ua = navigator.userAgent;
+const iPad = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+const myKind = iPad || (/Android/.test(ua) && !/Mobile/.test(ua)) ? 'tablet' : /iPhone|Android|Mobile/.test(ua) ? 'phone' : 'computer';
+const device = iPad ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? (myKind === 'tablet' ? '안드로이드 태블릿' : '안드로이드 폰') : /Windows/.test(ua) ? '윈도우 PC' : /Mac/.test(ua) ? 'Mac' : 'PC';
+let myName = clip(store.get('localStorage', 'share-name'), 24) || `${device} ${10 + Math.floor(Math.random() * 90)}`;
+store.set('localStorage', 'share-name', myName);
+$('name').value = myName;
+const myId = rand();
+
+const canSend = !!navigator.mediaDevices?.getDisplayMedia && !/Android/.test(ua);
+
+/* ---------- 중계소 (연결 정보 교환용 최소 MQTT 클라이언트) ---------- */
+const enc = new TextEncoder(), dec = new TextDecoder();
+const str = s => { const b = enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; };
+function packet(type, ...parts) {
+  const body = parts.flatMap(p => [...p]);
+  let n = body.length; const len = [];
+  do { let b = n % 128; n = Math.floor(n / 128); if (n) b |= 128; len.push(b); } while (n);
+  return new Uint8Array([type, ...len, ...body]);
+}
+class Broker {
+  constructor(url) { this.url = url; this.wait = 1500; this.open(); }
+  open() {
+    clearTimeout(this.timer);
+    this.ready = false; this.buf = new Uint8Array(0);
+    let ws;
+    try { ws = this.ws = new WebSocket(this.url, 'mqtt'); } catch { return; }
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => ws.send(packet(0x10, str('MQTT'), [4, 2, 0, 60], str('wm' + rand(9))));
+    ws.onmessage = e => { if (this.ws === ws) this.feed(new Uint8Array(e.data)); };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ready = false; showSignal();
+      this.timer = setTimeout(() => this.open(), this.wait);
+      this.wait = Math.min(this.wait * 2, 60000);
+    };
+  }
+  feed(chunk) {
+    const b = new Uint8Array(this.buf.length + chunk.length); b.set(this.buf); b.set(chunk, this.buf.length);
+    let at = 0;
+    while (at + 2 <= b.length) {
+      let len = 0, mul = 1, p = at + 1, more = true;
+      while (more) { if (p >= b.length) return void (this.buf = b.slice(at)); len += (b[p] & 127) * mul; mul *= 128; more = b[p++] & 128; }
+      if (p + len > b.length) break;
+      const type = b[at] >> 4, body = b.subarray(p, p + len);
+      if (type === 2 && body[1] === 0) { this.ready = true; this.wait = 1500; for (const r of rooms) this.subscribe(r); showSignal(); hello(); }
+      if (type === 3) { const n = body[0] << 8 | body[1]; receive(dec.decode(body.subarray(2, 2 + n)), body.slice(2 + n + ((b[at] >> 1 & 3) ? 2 : 0))); }
+      at = p + len;
+    }
+    this.buf = b.slice(at);
+  }
+  subscribe(r) { if (this.ready) this.ws.send(packet(0x82, [0, 1], str(r.topic), [0])); }
+  publish(topic, data) { if (this.ready && this.ws.readyState === 1) this.ws.send(packet(0x30, str(topic), data)); }
+  ping() { if (this.ready && this.ws.readyState === 1) this.ws.send(new Uint8Array([0xc0, 0])); }
+}
+const rooms = [], brokers = [], seen = new Set();
+async function joinRoom(secret) {
+  const h = s => crypto.subtle.digest('SHA-256', enc.encode(`wifi-mirror/1/${s}/${secret}`));
+  const topic = 'wifi-mirror/1/' + hex(await h('topic')).slice(0, 40);
+  if (rooms.some(r => r.topic === topic)) return;
+  const key = await crypto.subtle.importKey('raw', await h('key'), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const r = { topic, key };
+  rooms.push(r);
+  brokers.forEach(b => b.subscribe(r));
+  hello();
+}
+async function signal(msg, room) {
+  const text = enc.encode(JSON.stringify({ ...msg, from: myId, name: myName, kind: myKind, mid: rand(8) }));
+  for (const r of room ? [room] : rooms) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, r.key, text));
+    const data = new Uint8Array(12 + body.length); data.set(iv); data.set(body, 12);
+    brokers.forEach(b => b.publish(r.topic, data));
+  }
+}
+async function receive(topic, data) {
+  const room = rooms.find(r => r.topic === topic);
+  if (!room || data.length > 64000) return;
+  let m;
+  try { m = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(0, 12) }, room.key, data.slice(12)))); } catch { return; }
+  if (!m || typeof m.from !== 'string' || m.from === myId || (m.to && m.to !== myId) || seen.has(m.mid)) return;
+  seen.add(m.mid); if (seen.size > 2000) seen.delete(seen.values().next().value);
+  if (m.t === 'hi' || m.t === 'here') {
+    const p = peerFor(m);
+    if (!p || p.open) return;
+    if (m.t === 'hi') signal({ t: 'here', to: m.from }, room);
+    if (myId > m.from) dial(p, room);
+  } else if (m.t === 'offer') { const p = peerFor(m); if (p) pickUp(p, m, room); }
+  else if (m.t === 'answer') {
+    const p = peers.get(m.from);
+    if (p?.pc && p.sid === m.sid && p.pc.signalingState === 'have-local-offer') p.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(() => {});
+  }
+}
+let helloAt = 0, helloTimer;
+function hello() {   // 짧은 시간에 여러 번 불려도 한 번만 알린다
+  clearTimeout(helloTimer);
+  helloTimer = setTimeout(() => { helloAt = Date.now(); signal({ t: 'hi' }); }, Math.max(150, 1000 - (Date.now() - helloAt)));
+}
+function showSignal() { $('offline').hidden = !started || brokers.some(b => b.ready); }
+let started = false;
+
+/* ---------- 기기 간 직접 연결 ---------- */
+const peers = new Map();
+function peerFor(m) {
+  let p = peers.get(m.from);
+  if (!p) { if (peers.size >= 40) return null; peers.set(m.from, p = { id: m.from, tries: 0, seen: Date.now() }); }
+  p.name = clip(m.name, 24) || '이름 없는 기기'; p.kind = m.kind; p.seen = Date.now();
+  return p;
+}
+function makePc(p, sid) {
+  drop(p);
+  const pc = p.pc = new RTCPeerConnection({ iceServers: [] });   // 같은 네트워크 주소만 사용
+  p.sid = sid; p.busy = true;
+  p.limit = setTimeout(() => { if (p.pc === pc && !p.open) { drop(p); p.tries++; showPeers(); } }, 15000);
+  pc.onconnectionstatechange = () => {
+    if (p.pc !== pc) return;
+    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') lost(p, pc);
+    if (pc.connectionState === 'disconnected') setTimeout(() => { if (p.pc === pc && pc.connectionState === 'disconnected') lost(p, pc); }, 6000);
+  };
+  pc.ondatachannel = e => e.channel.label === 'ctl' ? setCtl(p, pc, e.channel) : e.channel.close();
+  return pc;
+}
+const gathered = pc => pc.iceGatheringState === 'complete' ? null : Promise.race([sleep(2500), new Promise(r => pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && r()))]);
+async function dial(p, room) {
+  if (p.busy || p.open || p.tries >= 4) return;
+  const pc = makePc(p, rand(6));
+  try {
+    setCtl(p, pc, pc.createDataChannel('ctl'));
+    await pc.setLocalDescription(await pc.createOffer());
+    await gathered(pc);
+    if (p.pc === pc) signal({ t: 'offer', to: p.id, sid: p.sid, sdp: pc.localDescription.sdp }, room);
+  } catch { if (p.pc === pc) drop(p); }
+}
+async function pickUp(p, m, room) {
+  if (p.open || p.sid === m.sid || myId > m.from) return;
+  const pc = makePc(p, m.sid);
+  try {
+    await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
+    await pc.setLocalDescription(await pc.createAnswer());
+    await gathered(pc);
+    if (p.pc === pc) signal({ t: 'answer', to: p.id, sid: m.sid, sdp: pc.localDescription.sdp }, room);
+  } catch { if (p.pc === pc) drop(p); }
+}
+function setCtl(p, pc, ch) {
+  p.ctl = ch;
+  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, { t: 'name', name: myName, can: canSend }); showPeers(); };
+  ch.onclose = () => lost(p, pc);
+  ch.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m && Object.hasOwn(handle, m.t)) handle[m.t](p, m); };
+}
+function drop(p) { clearTimeout(p.limit); const pc = p.pc; p.pc = p.ctl = null; p.open = p.busy = false; pc?.close(); }
+function lost(p, pc) {
+  if (p.pc !== pc) return;
+  const was = p.open;
+  drop(p);
+  if (was) {
+    peers.delete(p.id);
+    if (M?.peer === p && !M.live) finish('상대 기기와 연결이 끊겼어요.');   // 이미 나오는 화면은 별도 연결이라 끊지 않는다
+    hello();
+  } else p.tries++;
+  showPeers();
+}
+const tell = (p, m) => { if (p.ctl?.readyState === 'open') { p.ctl.send(JSON.stringify(m)); return true; } return false; };
+
+/* ---------- 미러링 ----------
+   한 번에 하나만 보내거나 받는다. 화면은 기기 연결과 별개의 RTCPeerConnection으로 보내고,
+   그 연결 정보는 이미 열린 ctl 채널로 주고받는다. */
+let M = null;   // { id, dir: 'out'|'in', peer, who, stream?, pc?, ch?, live, timer }
+const mine = (p, m, dir) => M && M.id === m.id && M.peer === p && (!dir || M.dir === dir) ? M : null;
+const handle = {
+  name(p, m) { p.name = clip(m.name, 24) || p.name; p.can = m.can !== false; showPeers(); },
+  ask(p, m) {
+    if (typeof m.id !== 'string') return;
+    if (M) return tell(p, { t: 'no', id: m.id, why: 'busy' });
+    M = { id: m.id, dir: 'in', peer: p, who: p.name };
+    $('ask-title').textContent = `${p.name}에서 화면을 보여주려고 해요`;
+    document.title = '(1) 화면 보기 요청';
+    $('ask').showModal(); showPeers();
+    navigator.userActivation?.hasBeenActive && navigator.vibrate?.(200);
+  },
+  yes(p, m) { const s = mine(p, m, 'out'); if (s && !s.pc) sendScreen(s); },
+  no(p, m) { if (mine(p, m, 'out')) finish(m.why === 'busy' ? '상대 기기가 다른 화면을 보고 있어요.' : '상대가 거절했어요.'); },
+  offer(p, m) { const s = mine(p, m, 'in'); if (s?.ok && !s.pc) showScreen(s, m.sdp); },
+  answer(p, m) { const s = mine(p, m, 'out'); if (s?.pc?.signalingState === 'have-local-offer') s.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(() => finish('화면을 연결하지 못했어요.', true)); },
+  stop(p, m) { if (mine(p, m)) finish(M.dir === 'in' ? '상대가 화면 보내기를 멈췄어요.' : '상대가 화면 보기를 멈췄어요.'); },
+};
+
+async function mirrorTo(id) {
+  if (M) return;
+  const s = M = { id: rand(), dir: 'out', who: '' };
+  showPeers();
+  let stream;
+  try {   // 누른 직후에 불러야 브라우저가 허용한다
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 30 } },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      systemAudio: 'include', surfaceSwitching: 'include',
+    });
+  } catch (e) {
+    M = null; showPeers();
+    return toast(e?.name === 'NotAllowedError' || e?.name === 'AbortError' ? '화면 선택을 취소했어요.' : '이 기기의 화면을 가져오지 못했어요.');
+  }
+  s.stream = stream;
+  const video = stream.getVideoTracks()[0], p = peers.get(id);   // 고르는 사이에 다시 연결됐을 수 있다
+  s.peer = p;
+  if (!p?.open || !video) return finish('상대 기기의 연결이 끊겼어요.');
+  s.who = p.name;
+  if ('contentHint' in video) video.contentHint = 'detail';   // 글자가 뭉개지지 않게 해상도를 지킨다
+  video.onended = () => { if (M === s) finish('화면 보내기를 멈췄어요.', true); };
+  s.timer = setTimeout(() => { if (M === s) finish('상대가 응답하지 않았어요.', true); }, 60000);
+  tell(p, { t: 'ask', id: s.id });
+  drawSending();
+}
+function mirrorPc(s) {
+  const pc = s.pc = new RTCPeerConnection({ iceServers: [] });
+  clearTimeout(s.timer);
+  s.timer = setTimeout(() => { if (M === s && !s.live) finish('화면을 연결하지 못했어요. 같은 와이파이인지 확인해 주세요.', true); }, 15000);
+  // 양쪽이 미리 정한 번호로 여는 채널. 닫히면 상대가 나간 것으로 본다.
+  s.ch = pc.createDataChannel('end', { negotiated: true, id: 0 });
+  s.ch.onmessage = () => { if (M === s) handle.stop(s.peer, { id: s.id }); };
+  s.ch.onclose = () => { if (M === s) finish('상대 기기와 연결이 끊겼어요.'); };
+  pc.onconnectionstatechange = () => {
+    if (M !== s) return;
+    const c = pc.connectionState;
+    if (c === 'connected') { s.live = true; clearTimeout(s.timer); }
+    if (c === 'failed') return finish('상대 기기와 연결이 끊겼어요.', true);
+    s.shaky = c === 'disconnected';   // 잠깐 끊긴 것은 스스로 돌아오기를 기다린다
+    s.dir === 'out' ? drawSending() : drawStage();
+  };
+  return pc;
+}
+async function sendScreen(s) {
+  const pc = mirrorPc(s);
+  try {
+    for (const t of s.stream.getTracks()) {
+      const sender = pc.addTrack(t, s.stream);
+      if (t.kind !== 'video') continue;
+      const q = sender.getParameters();   // 집 안 와이파이라 넉넉하게 잡는다
+      if (q.encodings?.length) { q.encodings[0].maxBitrate = 12e6; q.degradationPreference = 'maintain-resolution'; sender.setParameters(q).catch(() => {}); }
+    }
+    await pc.setLocalDescription(await pc.createOffer());
+    await gathered(pc);
+    if (M === s) tell(s.peer, { t: 'offer', id: s.id, sdp: pc.localDescription.sdp });
+  } catch { if (M === s) finish('화면을 연결하지 못했어요.', true); }
+  if (M === s) drawSending();
+}
+async function showScreen(s, sdp) {
+  const pc = mirrorPc(s);
+  pc.ontrack = e => {
+    try { e.receiver.jitterBufferTarget = 0; } catch {}   // 지연을 줄인다
+    if ($('video').srcObject !== e.streams[0]) $('video').srcObject = e.streams[0];
+    if (e.track.kind === 'audio') s.audio = true;
+    play(); drawStage();
+  };
+  try {
+    await pc.setRemoteDescription({ type: 'offer', sdp });
+    await pc.setLocalDescription(await pc.createAnswer());
+    await gathered(pc);
+    if (M === s) tell(s.peer, { t: 'answer', id: s.id, sdp: pc.localDescription.sdp });
+  } catch { if (M === s) finish('화면을 연결하지 못했어요.', true); }
+}
+function finish(msg, notify) {
+  const s = M;
+  if (!s) return;
+  M = null;
+  clearTimeout(s.timer);
+  if (notify && s.peer) {
+    if (s.ch?.readyState === 'open') s.ch.send('stop');
+    tell(s.peer, { t: 'stop', id: s.id });
+  }
+  s.stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
+  if (s.pc) setTimeout(() => s.pc.close(), notify ? 300 : 0);   // 멈춤 알림이 나갈 시간을 준다
+  if ($('ask').open) $('ask').close();
+  document.title = '와이파이 화면 미러링';
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  try { $('video').webkitDisplayingFullscreen && $('video').webkitExitFullscreen(); } catch {}
+  $('video').srcObject = null; $('video').muted = true;
+  $('stage').hidden = true; $('sending').hidden = true;
+  showPeers(); awake();
+  if (msg) toast(msg);
+}
+
+/* 받는 쪽 */
+function answerAsk(accept) {
+  const s = M;
+  if (!s || s.dir !== 'in' || s.ok) return;
+  if (!accept) { tell(s.peer, { t: 'no', id: s.id }); return finish(); }
+  s.ok = true;
+  $('ask').close(); document.title = '와이파이 화면 미러링';
+  $('video').muted = false;
+  s.timer = setTimeout(() => { if (M === s && !s.pc) finish('화면을 연결하지 못했어요.', true); }, 15000);
+  tell(s.peer, { t: 'yes', id: s.id });
+  drawStage(); wakeControls(); awake();
+}
+async function play() {   // 소리가 있는 자동 재생이 막히면 음소거로 틀고 버튼을 보인다
+  const v = $('video');
+  try { await v.play(); }
+  catch (e) { if (e?.name === 'NotAllowedError' && !v.muted) { v.muted = true; v.play().catch(() => {}); } }
+  drawStage();
+}
+function drawStage() {
+  if (M?.dir !== 'in' || !M.ok) return;
+  $('stage').hidden = false;
+  $('stage-name').textContent = `${M.who}의 화면`;
+  $('stage-text').textContent = M.shaky ? '연결이 불안정해요. 다시 연결하는 중…' : '화면을 연결하는 중…';
+  $('stage-msg').hidden = !!M.live && !M.shaky && $('video').readyState >= 2;
+  $('sound').hidden = !M.audio || !$('video').muted;
+}
+let idleTimer;
+function wakeControls() {
+  $('stage').classList.remove('idle'); clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => $('stage').classList.add('idle'), 3500);
+}
+$('stage').onpointermove = $('stage').onpointerdown = $('stage').onkeydown = wakeControls;
+$('video').onloadeddata = drawStage;
+$('sound').onclick = () => { $('video').muted = false; play(); };
+$('full').onclick = () => {
+  if (document.fullscreenElement) return document.exitFullscreen();
+  if ($('stage').requestFullscreen) return $('stage').requestFullscreen().catch(() => toast('전체 화면을 열 수 없어요.'));
+  try { $('video').webkitEnterFullscreen(); } catch { toast('전체 화면을 열 수 없어요.'); }   // 아이폰
+};
+document.addEventListener('fullscreenchange', () => $('full').textContent = document.fullscreenElement ? '전체 화면 끝내기' : '전체 화면');
+$('leave').onclick = () => finish('화면 보기를 멈췄어요.', true);
+$('yes').onclick = () => answerAsk(true);
+$('no').onclick = () => answerAsk(false);
+$('ask').addEventListener('cancel', e => { e.preventDefault(); answerAsk(false); });
+
+/* 보내는 쪽 */
+function drawSending() {
+  if (M?.dir !== 'out' || !M.peer) return;
+  $('sending').hidden = false;
+  $('send-title').textContent = M.live ? `${M.who}에 내 화면을 보여주는 중` : `${M.who}의 수락을 기다리는 중…`;
+  $('send-text').textContent = M.shaky ? '연결이 불안정해요. 다시 연결하는 중…' : M.live ? (M.stream.getAudioTracks().length ? '소리도 함께 나가고 있어요.' : '화면만 나가고 소리는 나가지 않아요.') : '상대 기기에서 보기를 눌러 주세요.';
+  showPeers(); awake();
+}
+$('send-stop').onclick = () => finish('화면 보내기를 멈췄어요.', true);
+addEventListener('pagehide', () => finish('', true));
+
+let lock = null;   // 미러링 중에는 화면이 꺼지지 않게 한다
+async function awake() {
+  try {
+    if (M && !lock && document.visibilityState === 'visible') { lock = 1; lock = await navigator.wakeLock.request('screen'); lock.onrelease = () => lock = null; if (!M) lock.release(); }
+    else if (!M && lock?.release) await lock.release();
+  } catch { lock = null; }
+}
+
+/* ---------- 화면 ---------- */
+const ICON = {
+  phone: '<rect x="9" y="3" width="14" height="26" rx="3"/><path d="M14.5 25h3"/>',
+  tablet: '<rect x="5" y="3" width="22" height="26" rx="3"/><path d="M14.5 25h3"/>',
+  computer: '<rect x="4" y="6" width="24" height="15" rx="2"/><path d="M2 26h28"/>',
+};
+const nodes = new Map();
+function showPeers() {
+  const list = [...peers.values()].filter(p => p.open);
+  const stuck = !list.length && [...peers.values()].some(p => p.tries >= 2);
+  $('empty').hidden = list.length > 0; $('peer-hint').hidden = !list.length || !canSend;
+  $('empty-title').textContent = stuck ? '기기를 찾았지만 직접 연결하지 못했어요.' : '아직 다른 기기가 없어요.';
+  $('empty-text').textContent = stuck ? '두 기기가 같은 와이파이인지 확인하고, VPN과 게스트 와이파이를 끈 뒤 새로고침해 보세요.' : '다른 기기에서 이 페이지를 열면 몇 초 안에 여기에 나타납니다.';
+  for (const [id, n] of nodes) if (!list.some(p => p.id === id)) { n.li.remove(); nodes.delete(id); }
+  for (const p of list) {
+    let n = nodes.get(p.id);
+    if (!n) {
+      const b = el('button', { className: 'peer', type: 'button' }), name = el('b'), sub = el('span');
+      b.innerHTML = `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">${Object.hasOwn(ICON, p.kind) ? ICON[p.kind] : ICON.computer}</svg>`;
+      b.append(el('div', {}, name, sub));
+      b.onclick = () => mirrorTo(p.id);
+      nodes.set(p.id, n = { li: el('li', {}, b), b, name, sub }); $('peers').append(n.li);
+    }
+    n.name.textContent = p.name;
+    n.b.disabled = !canSend || !!M;
+    n.sub.textContent = canSend ? '내 화면 보여주기' : p.can === false ? '두 기기 모두 화면을 보낼 수 없어요' : '저 기기에서 이 기기를 누르면 화면이 나와요';
+  }
+}
+function showSupport() {
+  $('support').hidden = canSend;
+  $('support-text').textContent = /iPhone/.test(ua) || iPad ? '화면을 보내려면 iOS·iPadOS 27 이상으로 업데이트하고 Safari에서 열어 주세요.'
+    : /Android/.test(ua) ? '안드로이드 브라우저는 화면 보내기를 지원하지 않아요. PC나 iPhone의 화면을 이 기기에서 볼 수는 있어요.'
+    : '화면을 보내려면 https 주소로, 크롬·엣지·사파리·파이어폭스 최신 버전에서 열어 주세요.';
+}
+$('name').onchange = () => {
+  myName = clip($('name').value, 24) || myName;
+  $('name').value = myName; store.set('localStorage', 'share-name', myName);
+  for (const p of peers.values()) tell(p, { t: 'name', name: myName, can: canSend });
+};
+$('name').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); };
+
+/* ---------- 시작 ---------- */
+const isV4 = s => /^\d{1,3}(\.\d{1,3}){3}$/.test(s);
+async function publicIp() {
+  const viaStun = new Promise(done => {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: STUN }] });
+    const finish = ip => { done(ip); pc.close(); };
+    pc.onicecandidate = e => { const c = e.candidate?.candidate.split(' '); if (c && c[7] === 'srflx' && isV4(c[4])) finish(c[4]); };
+    pc.createDataChannel('x'); pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => {});
+    setTimeout(finish, 3000, null);
+  });
+  const ip = await viaStun;
+  if (ip) return ip;
+  try { const t = (await (await fetch(IP_API, { signal: AbortSignal.timeout(5000) })).text()).trim(); return isV4(t) ? t : null; } catch { return null; }
+}
+let myIp = null;
+async function findRoom() { const ip = await publicIp(); if (ip && ip !== myIp) { myIp = ip; await joinRoom('ip:' + ip); } }
+
+async function start() {
+  showSupport();
+  if (!window.RTCPeerConnection || !crypto.subtle) {
+    $('empty-title').textContent = '이 브라우저에서는 쓸 수 없어요.';
+    $('empty-text').textContent = 'https 주소로 열었는지 확인하고, 크롬·사파리·삼성 인터넷 최신 버전에서 열어 주세요.';
+    return;
+  }
+  // QR로 들어온 기기는 공인 IP가 달라 보여도(VPN 등) 같은 코드로 만난다
+  const given = /^#r=([0-9a-f]{20})$/.exec(location.hash)?.[1];
+  const code = given || store.get('sessionStorage', 'mirror-code') || rand(10);
+  store.set('sessionStorage', 'mirror-code', code);
+  if (given) history.replaceState(null, '', location.pathname + location.search);
+  if (/^https?:$/.test(location.protocol)) {
+    const page = location.origin + location.pathname, q = qrcode(0, 'M');
+    q.addData(`${page}#r=${code}`); q.make();
+    $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    $('url').textContent = page.replace(/index\.html$/, '');
+    $('join').hidden = false;
+  } else $('local').hidden = false;
+  await joinRoom('code:' + code);
+  brokers.push(...BROKERS.map(u => new Broker(u)));
+  setTimeout(() => { started = true; showSignal(); }, 8000);
+  setInterval(() => brokers.forEach(b => b.ping()), 25000);
+  setInterval(() => {
+    const now = Date.now();
+    for (const [id, p] of peers) if (!p.open && !p.busy && now - p.seen > 60000) peers.delete(id);
+    if (document.visibilityState === 'visible') hello();
+    showPeers();
+  }, 12000);
+  await findRoom();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  for (const b of brokers) if (b.ws?.readyState > 1) { b.wait = 1500; b.open(); }
+  hello(); awake();
+});
+addEventListener('online', () => { for (const p of peers.values()) p.tries = 0; findRoom(); hello(); });
+start();
+</script>
+</body>
+</html>
