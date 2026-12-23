@@ -466,8 +466,8 @@ function showPeers() {
       const what = el('span');
       b.append(el('div', {}, name, what));
       const send = el('button', { className: 'send-app', type: 'button', textContent: '영상 반복 재생 앱 보내기', onclick: () => sendApp(p) });
-      const convert = el('button', { className: 'send-app', type: 'button', textContent: 'TV에서 재생이 안 되면: 변환해서 보내기', onclick: () => pick(p, 'video/*') });
-      b.onclick = () => pick(p, !p.loop ? '' : iOS ? ORIGINALS : 'video/*');
+      b.onclick = () => { target = p; $('picker').accept = p.loop ? 'video/*' : ''; $('picker').value = ''; $('picker').click(); };
+      const tip = el('p', { className: 'hint', innerHTML: IPHONE_TIP });
       b.ondragover = e => { e.preventDefault(); b.classList.add('over'); };
       b.ondragleave = () => b.classList.remove('over');
       b.ondrop = e => {
@@ -475,20 +475,19 @@ function showPeers() {
         if ([...e.dataTransfer.items].some(i => i.webkitGetAsEntry?.()?.isDirectory)) return toast('폴더는 보낼 수 없어요. 압축해서 보내 주세요.');
         offer(p, [...e.dataTransfer.files]);
       };
-      nodes.set(p.id, n = { li: el('li', {}, b, send, convert), name, what, send, convert }); $('peers').append(n.li);
+      nodes.set(p.id, n = { li: el('li', {}, b, send, tip), name, what, send, tip }); $('peers').append(n.li);
     }
     n.name.textContent = p.name;
     n.what.textContent = p.loop ? '영상 보내기' : '파일 보내기';
-    n.convert.hidden = !p.loop || !iOS;
+    n.tip.hidden = !p.loop || !iOS;
     n.send.hidden = !p.getApp || !!app;
   }
 }
 const nodes = new Map();
-/* 아이폰은 accept가 video/*이면 고른 영상을 모두 변환한 뒤에야 선택창을 닫는다. 형식을 하나씩 적으면 원본을 바로 넘긴다.
-   대신 원본(HEVC)을 재생하지 못하는 TV가 있을 수 있어 변환해서 보내는 버튼을 따로 둔다. */
+/* 아이폰은 사진 보관함에서 고른 영상을 변환해 임시 파일로 만든 뒤에야 선택창을 닫고 페이지에 넘긴다(WebKit WKFileUploadPanel.mm, WebKit 버그 325067).
+   accept를 바꿔도 소용없고, 사용자가 선택창의 옵션에서 포맷을 '현재'로 고르면 변환을 건너뛰는 것으로 보인다(실기기 확인 전). */
 const iOS = iPad || /iPhone|iPod/.test(ua);
-const ORIGINALS = 'video/quicktime,video/mp4,video/hevc,.mov,.mp4,.m4v,.hevc';
-function pick(p, accept) { target = p; $('picker').accept = accept; $('picker').value = ''; $('picker').click(); }
+const IPHONE_TIP = '<b>사진 선택창이 늦게 닫히면:</b> 선택창의 <b>옵션</b>을 눌러 포맷을 <b>현재</b>(Current)로 바꾼 뒤 영상을 고르세요. 아이폰이 영상을 변환하지 않고 원본을 넘겨요.';
 // 기기끼리 넘긴 파일(blob 주소)은 저장하지 못하는 TV 브라우저가 있어, 앱은 받는 기기가 사이트에서 직접 내려받는다
 function sendApp(p) { toast(tell(p, { t: 'app' }) ? `${p.name}에서 ‘내려받기’를 누르세요.` : '상대 기기의 연결이 끊겼어요.'); }
 $('get-no').onclick = $('get-yes').onclick = () => $('get-app').close();
