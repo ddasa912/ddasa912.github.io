@@ -288,13 +288,14 @@ function packet(type, ...parts) {
 class Broker {
   constructor(url) { this.url = url; this.wait = 1500; this.open(); }
   open() {
-    clearTimeout(this.timer);
+    clearTimeout(this.timer); clearTimeout(this.pong); this.pong = 0;
+    const old = this.ws; this.ws = null; old?.close();
     this.ready = false; this.buf = new Uint8Array(0);
     let ws;
     try { ws = this.ws = new WebSocket(this.url, 'mqtt'); } catch { return; }
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => ws.send(packet(0x10, str('MQTT'), [4, 2, 0, 60], str('wm' + rand(9))));
-    ws.onmessage = e => { if (this.ws === ws) this.feed(new Uint8Array(e.data)); };
+    ws.onmessage = e => { if (this.ws !== ws) return; clearTimeout(this.pong); this.pong = 0; this.feed(new Uint8Array(e.data)); };
     ws.onclose = () => {
       if (this.ws !== ws) return;
       this.ready = false; showSignal();
@@ -317,8 +318,13 @@ class Broker {
     this.buf = b.slice(at);
   }
   subscribe(r) { if (this.ready) this.ws.send(packet(0x82, [0, 1], str(r.topic), [0])); }
-  publish(topic, data) { if (this.ready && this.ws.readyState === 1) this.ws.send(packet(0x30, str(topic), data)); }
-  ping() { if (this.ready && this.ws.readyState === 1) this.ws.send(new Uint8Array([0xc0, 0])); }
+  publish(topic, data) { if (this.ready && this.ws?.readyState === 1) this.ws.send(packet(0x30, str(topic), data)); }
+  // 기기가 잠들었다 깨면 연결된 것처럼 보여도 죽어 있을 수 있다. 답이 없으면 새로 연결한다.
+  ping() {
+    if (!this.ready || this.ws?.readyState !== 1 || this.pong) return;
+    this.ws.send(new Uint8Array([0xc0, 0]));
+    this.pong = setTimeout(() => this.open(), 6000);
+  }
 }
 const rooms = [], brokers = [], seen = new Set();
 async function joinRoom(secret) {
@@ -379,7 +385,7 @@ function makePc(p, sid) {
   drop(p);
   const pc = p.pc = new RTCPeerConnection({ iceServers: [] });   // 같은 네트워크 주소만 사용
   p.sid = sid; p.busy = true;
-  p.limit = setTimeout(() => { if (p.pc === pc && !p.open) { drop(p); p.tries++; showPeers(); } }, 15000);
+  p.limit = setTimeout(() => { if (p.pc === pc && !p.open) { drop(p); p.tries++; p.tried = Date.now(); showPeers(); } }, 15000);
   pc.onconnectionstatechange = () => {
     if (p.pc !== pc) return;
     if (pc.connectionState === 'failed' || pc.connectionState === 'closed') lost(p, pc);
@@ -390,7 +396,7 @@ function makePc(p, sid) {
 }
 const gathered = pc => pc.iceGatheringState === 'complete' ? null : Promise.race([sleep(2500), new Promise(r => pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && r()))]);
 async function dial(p, room) {
-  if (p.busy || p.open || p.tries >= 4) return;
+  if (p.busy || p.open || (p.tries >= 4 && Date.now() - p.tried < 30000)) return;   // 여러 번 실패하면 가끔만 다시 해 본다
   const pc = makePc(p, rand(6));
   try {
     setCtl(p, pc, pc.createDataChannel('ctl'));
@@ -424,7 +430,7 @@ function lost(p, pc) {
     peers.delete(p.id);
     waitPeer(p);   // 보내던 것은 끝내지 않고 다시 연결되기를 기다린다
     hello();
-  } else p.tries++;
+  } else { p.tries++; p.tried = Date.now(); }
   showPeers();
 }
 // 휴대폰이 꺼지거나 잠들면 연결이 끊긴 것을 늦게 안다. 답이 없으면 바로 새로 연결한다.
@@ -486,6 +492,7 @@ const handle = {
     if (again || (typeof m.key === 'string' && Object.hasOwn(saved('mirror-trusted'), m.key))) return answerAsk(true, true);
     document.title = '(1) 보기 요청';
     $('ask').showModal(); showPeers();
+    if (app) $('yes').focus();   // TV 리모컨의 확인 버튼만 누르면 되게
     navigator.userActivation?.hasBeenActive && navigator.vibrate?.(200);
   },
   yes(p, m) { const s = mine(p, m, 'out'); if (!s || s.ok) return; s.ok = true; s.pull = s.what === 'file' && m.pull === true; if (s.what === 'link') handOver(s); else connect(s); },
@@ -1036,7 +1043,39 @@ window.screenApp = {
     return true;
   },
   hide() { M?.player?.pause(); },   // 앱이 화면에서 사라졌다
+  media(what) {   // TV 리모컨의 재생 버튼들
+    const c = M?.player;
+    if (what === 'stop') return void this.back();
+    if (!c) return;
+    const { at = 0, len, paused } = c.state();
+    if (what === 'play' || what === 'pause') c[what]();
+    else if (what === 'toggle') paused ? c.play() : c.pause();
+    else c.seek(Math.max(0, Math.min(len || 1e5, at + (what === 'ahead' ? 10 : -10))));
+    wakeControls(); setTimeout(report, 200);
+  },
 };
+/* TV 리모컨의 방향 버튼과 확인 버튼. 영상에서는 재생 조작으로, 그 밖에는 버튼 사이를 옮기는 데 쓴다. */
+if (app) addEventListener('keydown', e => {
+  const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key], ok = e.key === 'Enter', at = document.activeElement;
+  if (!step && !ok || at === $('name')) return;
+  const move = list => { const i = list.indexOf(at); list[i < 0 ? 0 : (i + step + list.length) % list.length].focus(); e.preventDefault(); };
+  if ($('ask').open) {
+    if (step) move([$('no'), $('yes'), $('keep')]);
+    else if (at === $('keep')) { e.preventDefault(); $('keep').click(); }
+    return;
+  }
+  if ($('stage').hidden || M?.blocked) return;
+  if (M.what !== 'screen') {
+    e.preventDefault();
+    if (ok && !e.repeat) screenApp.media('toggle');
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') screenApp.media(step < 0 ? 'rewind' : 'ahead');
+    else wakeControls();
+    return;
+  }
+  const buttons = [...$('controls').querySelectorAll('button')].filter(b => !b.hidden), asleep = $('stage').classList.contains('idle');
+  wakeControls();
+  if (asleep) { buttons[0]?.focus(); e.preventDefault(); } else if (step) move(buttons);
+}, true);
 function drawIdle(list, stuck) {
   $('idle-title').textContent = list.length ? `${list[0].name}${list.length > 1 ? ` 외 ${list.length - 1}대` : ''} 연결됨` : stuck ? $('empty-title').textContent : '보낼 기기에서 이 화면을 찾아 주세요';
   $('idle-text').textContent = list.length ? `그 기기에서 "${myName}"을 누르고 영상을 보내면 여기에 나와요.` : stuck ? $('empty-text').textContent : `카메라로 QR 코드를 찍거나 ${location.host}${location.pathname} 를 여세요.`;
@@ -1286,7 +1325,7 @@ async function start() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
-  for (const b of brokers) if (b.ws?.readyState > 1) { b.wait = 1500; b.open(); }
+  for (const b of brokers) if (b.ws?.readyState > 1) { b.wait = 1500; b.open(); } else b.ping();
   for (const p of peers.values()) check(p);
   hello(); awake();
 });

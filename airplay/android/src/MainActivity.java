@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.RenderProcessGoneDetail;
@@ -96,9 +97,10 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setTextZoom(100);
         String agent = settings.getUserAgentString();
-        settings.setUserAgentString(agent + " WifiScreenApp/1.0");
+        settings.setUserAgentString(agent + " WifiScreenApp/1.1");
         web.setWebViewClient(new Client());
         root.addView(web, 0, fill());
+        web.requestFocus();   // TV 리모컨의 버튼을 페이지가 받는다
 
         Matcher version = Pattern.compile("Chrome/(\\d+)").matcher(agent);
         if (version.find() && Integer.parseInt(version.group(1)) < OLDEST_CHROME) {
@@ -178,6 +180,28 @@ public class MainActivity extends Activity {
             view.destroy();
             openPage();
             return true;
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {   // 방향과 확인 버튼은 페이지가 직접 받는다
+        String media = mediaKey(event.getKeyCode());
+        if (media == null || web == null) return super.dispatchKeyEvent(event);
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            web.evaluateJavascript("window.screenApp && screenApp.media && screenApp.media('" + media + "')", null);
+        }
+        return true;
+    }
+
+    private static String mediaKey(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: return "toggle";
+            case KeyEvent.KEYCODE_MEDIA_PLAY: return "play";
+            case KeyEvent.KEYCODE_MEDIA_PAUSE: return "pause";
+            case KeyEvent.KEYCODE_MEDIA_STOP: return "stop";
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD: return "ahead";
+            case KeyEvent.KEYCODE_MEDIA_REWIND: return "rewind";
+            default: return null;
         }
     }
 
