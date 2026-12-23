@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>와이파이 화면 미러링</title>
+<title>와이파이 영상 보내기</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23123c34'/%3E%3Cpath d='M10 21H7V8h18v13h-3M16 18l6 7H10z' stroke='%23ffd23f' stroke-width='2.8' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 :root{
@@ -78,6 +78,15 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 .way{display:grid;gap:8px;margin-top:18px}
 .way p{margin:0}
 .way input{width:100%;min-height:48px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font-size:16px}
+#remote{background:var(--panel);border-radius:14px;padding:18px;display:grid;gap:14px}
+#remote p{color:var(--soft);font-size:.925rem;margin-top:2px}
+#remote input{width:100%;height:32px;margin:0;accent-color:var(--good)}
+#remote .time{display:flex;justify-content:space-between;color:var(--soft);font-size:.875rem;font-variant-numeric:tabular-nums}
+.keys{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:10px}
+.keys .btn{padding:0 8px}
+#remote label{display:flex;align-items:center;gap:12px;white-space:nowrap;font-size:.925rem}
+#remote .off :is(input,.keys button){opacity:.45}
+.way.last{border-top:1px solid var(--line);padding-top:18px}
 #menu-close{width:100%;margin-top:18px}
 #stage.idle{cursor:none} #stage.idle #controls:not(:focus-within){opacity:0;pointer-events:none}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -87,7 +96,7 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 <div id="offline" role="status" hidden>기기를 찾는 중계소에 연결하지 못했어요. 다시 시도하는 중…</div>
 <main>
   <div class="me">
-    <h1>와이파이 화면 미러링</h1>
+    <h1>와이파이 영상 보내기</h1>
     <label>내 기기 이름 <input id="name" maxlength="24" autocomplete="off" enterkeyhint="done"></label>
   </div>
   <div class="layout">
@@ -96,9 +105,23 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
         <div><h2 id="send-title"></h2><p id="send-text"></p></div>
         <button class="btn go" id="send-stop" type="button">그만 보내기</button>
       </section>
+      <section id="remote" aria-labelledby="remote-title" hidden>
+        <div><h2 id="remote-title"></h2><p id="remote-text" role="status"></p></div>
+        <div id="remote-body">
+          <input id="seek" type="range" min="0" max="1000" value="0" aria-label="재생 위치">
+          <div class="time"><span id="now"></span><span id="length"></span></div>
+          <div class="keys" style="margin:10px 0">
+            <button class="btn" id="back" type="button" aria-label="10초 뒤로">−10초</button>
+            <button class="btn go" id="toggle" type="button">일시정지</button>
+            <button class="btn" id="ahead" type="button" aria-label="10초 앞으로">+10초</button>
+          </div>
+          <label>소리 <input id="volume" type="range" min="0" max="100" value="100"></label>
+        </div>
+        <button class="btn" id="remote-stop" type="button">재생 끝내기</button>
+      </section>
       <section aria-labelledby="h-peers">
         <h2 id="h-peers">같은 와이파이의 기기</h2>
-        <p class="hint" id="peer-hint" hidden>화면이나 영상을 보낼 기기를 누르세요.</p>
+        <p class="hint" id="peer-hint" hidden>영상을 보낼 기기를 누르세요.</p>
         <ul id="peers"></ul>
         <div class="empty" id="empty"><p><b id="empty-title">아직 다른 기기가 없어요.</b></p><p id="empty-text">다른 기기에서 이 페이지를 열면 몇 초 안에 여기에 나타납니다.</p></div>
       </section>
@@ -134,17 +157,19 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 </div>
 <dialog id="menu" aria-labelledby="menu-title">
   <h2 id="menu-title"></h2>
-  <div class="way" id="way-screen">
-    <button class="btn go" id="pick-screen" type="button">내 화면 보여주기</button>
-    <p id="screen-note"></p>
-  </div>
+  <p>상대 기기가 직접 재생해요. 이 기기는 리모컨이 되고, 화면을 꺼도 영상은 계속 나와요.</p>
+  <button class="btn go" id="paste" type="button" style="width:100%">복사한 링크 재생하기</button>
   <form class="way" id="way-link" novalidate>
     <input id="link" type="url" inputmode="url" placeholder="YouTube 링크나 영상 주소" aria-label="YouTube 링크나 영상 주소" autocomplete="off" enterkeyhint="go">
-    <button class="btn" type="submit">링크로 재생하기</button>
+    <button class="btn" type="submit">입력한 링크 재생하기</button>
   </form>
   <div class="way">
     <button class="btn" id="pick-file" type="button">영상 파일 보내기</button>
-    <p>링크와 파일은 상대 기기가 직접 재생해요. 재생이 시작되면 이 기기의 화면을 꺼도 계속 나와요.</p>
+    <p>파일은 다 보낼 때까지만 화면을 켜 두세요.</p>
+  </div>
+  <div class="way last" id="way-screen">
+    <button class="btn" id="pick-screen" type="button">내 화면 그대로 보여주기</button>
+    <p id="screen-note"></p>
   </div>
   <button class="btn" id="menu-close" type="button">닫기</button>
 </dialog>
@@ -264,7 +289,8 @@ async function receive(topic, data) {
   seen.add(m.mid); if (seen.size > 2000) seen.delete(seen.values().next().value);
   if (m.t === 'hi' || m.t === 'here') {
     const p = peerFor(m);
-    if (!p || p.open) return;
+    if (!p) return;
+    if (p.open) return check(p);
     if (m.t === 'hi') signal({ t: 'here', to: m.from }, room);
     if (myId > m.from) dial(p, room);
   } else if (m.t === 'offer') { const p = peerFor(m); if (p) pickUp(p, m, room); }
@@ -325,21 +351,28 @@ async function pickUp(p, m, room) {
 }
 function setCtl(p, pc, ch) {
   p.ctl = ch;
-  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, { t: 'name', name: myName, can: canSend }); showPeers(); };
+  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, { t: 'name', name: myName, can: canSend, v: 2 }); if (R?.peerId === p.id) tell(p, { t: 'resume', id: R.id }); showPeers(); };
   ch.onclose = () => lost(p, pc);
   ch.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m && Object.hasOwn(handle, m.t)) handle[m.t](p, m); };
 }
-function drop(p) { clearTimeout(p.limit); const pc = p.pc; p.pc = p.ctl = null; p.open = p.busy = false; pc?.close(); }
+function drop(p) { clearTimeout(p.limit); clearTimeout(p.checking); p.checking = 0; const pc = p.pc; p.pc = p.ctl = null; p.open = p.busy = false; pc?.close(); }
 function lost(p, pc) {
   if (p.pc !== pc) return;
   const was = p.open;
   drop(p);
   if (was) {
     peers.delete(p.id);
-    if (M?.peer === p && !M.live) finish('상대 기기와 연결이 끊겼어요.');   // 이미 나오는 화면은 별도 연결이라 끊지 않는다
+    if (M?.peer === p && !M.live && !M.kept) finish('상대 기기와 연결이 끊겼어요.');   // 이미 나오는 화면은 별도 연결이라 끊지 않는다
     hello();
   } else p.tries++;
   showPeers();
+}
+// 휴대폰이 꺼지거나 잠들면 연결이 끊긴 것을 늦게 안다. 답이 없으면 바로 새로 연결한다.
+function check(p) {
+  if (!p.open || p.v !== 2 || p.checking) return;
+  const pc = p.pc;
+  tell(p, { t: 'ping' });
+  p.checking = setTimeout(() => { p.checking = 0; lost(p, pc); }, 2500);
 }
 const tell = (p, m) => { if (p.ctl?.readyState === 'open') { p.ctl.send(JSON.stringify(m)); return true; } return false; };
 
@@ -349,20 +382,41 @@ const tell = (p, m) => { if (p.ctl?.readyState === 'open') { p.ctl.send(JSON.str
 let M = null;   // { id, dir: 'out'|'in', what: 'screen'|'link'|'file', peer, who, pc?, live, kept, timer, … }
 const mine = (p, m, dir) => M && M.id === m.id && M.peer === p && (!dir || M.dir === dir) ? M : null;
 const handle = {
-  name(p, m) { p.name = clip(m.name, 24) || p.name; p.can = m.can !== false; showPeers(); },
+  name(p, m) { p.name = clip(m.name, 24) || p.name; p.can = m.can !== false; p.v = m.v; showPeers(); },
+  ping(p) { tell(p, { t: 'pong' }); },
+  pong(p) { clearTimeout(p.checking); p.checking = 0; },
+  resume(p, m) {   // 다시 켜진 휴대폰에 리모컨을 돌려준다
+    if (!M?.kept || M.id !== m.id) return tell(p, { t: 'over', id: m.id });
+    M.peer = p; report();
+  },
+  cmd(p, m) {
+    const s = mine(p, m, 'in');
+    if (!s?.kept) return;
+    if (m.do === 'stop') return finish('상대가 재생을 끝냈어요.');
+    const c = s.player, n = Number(m.n);
+    if (!c) return;
+    if (m.do === 'play') c.play(); else if (m.do === 'pause') c.pause();
+    else if (m.do === 'seek' && n >= 0 && n < 1e6) c.seek(n); else if (m.do === 'volume' && n >= 0 && n <= 100) c.volume(n);
+    setTimeout(report, 200);
+  },
+  now(p, m) { if (R?.id === m.id && R.peerId === p.id) { R.on = m; R.who = p.name; drawRemote(); } },
+  over(p, m) { if (R?.id === m.id && R.peerId === p.id) { setRemote(null); if (m.why) toast(clip(m.why, 120)); } },
   ask(p, m) {
     if (typeof m.id !== 'string') return;
-    if (M) return tell(p, { t: 'no', id: m.id, why: 'busy' });
+    const again = M?.kept && M.id === m.prev;   // 재생 중인 기기가 다음 영상을 보내면 다시 묻지 않는다
+    if (M && !again) return tell(p, { t: 'no', id: m.id, why: 'busy' });
     const what = m.what || 'screen', link = what === 'link' ? readLink(m.link) : null, size = Number(m.file?.size);
     if (!['screen', 'link', 'file'].includes(what) || (what === 'link' && !link) || (what === 'file' && !(Number.isSafeInteger(size) && size > 0))) return tell(p, { t: 'no', id: m.id });
+    if (again) finish();
     M = { id: m.id, dir: 'in', what, peer: p, who: p.name, link, file: what === 'file' ? { name: clip(m.file.name, 120) || '영상', size, type: /^(video|audio)\/[\w.+-]+$/.test(m.file.type) ? m.file.type : '' } : null };
     $('ask-title').textContent = `${p.name}에서 ${what === 'screen' ? '화면을 보여주려고' : '영상을 보내려고'} 해요`;
     $('ask-text').textContent = what === 'screen' ? '수락하면 상대 화면이 이 기기에 나옵니다.' : what === 'file' ? `${M.file.name} (${mb(size)})` : link.yt ? 'YouTube 영상을 이 기기에서 재생합니다.' : link.url;
+    if (again) return answerAsk(true);
     document.title = '(1) 보기 요청';
     $('ask').showModal(); showPeers();
     navigator.userActivation?.hasBeenActive && navigator.vibrate?.(200);
   },
-  yes(p, m) { const s = mine(p, m, 'out'); if (!s || s.pc) return; if (s.what === 'link') finish(HANDED(s)); else connect(s); },
+  yes(p, m) { const s = mine(p, m, 'out'); if (!s || s.pc) return; if (s.what === 'link') handOver(s); else connect(s); },
   no(p, m) { if (mine(p, m, 'out')) finish(m.why === 'busy' ? '상대 기기가 다른 화면을 보고 있어요.' : '상대가 거절했어요.'); },
   offer(p, m) { const s = mine(p, m, 'in'); if (s?.ok && !s.pc) showScreen(s, m.sdp); },
   answer(p, m) { const s = mine(p, m, 'out'); if (s?.pc?.signalingState === 'have-local-offer') s.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(() => finish('화면을 연결하지 못했어요.', true)); },
@@ -396,7 +450,7 @@ function request(s, peerId, extra) {
   if (!p?.open) return finish('상대 기기의 연결이 끊겼어요. 잠시 뒤 다시 시도해 주세요.');
   s.who = p.name;
   s.timer = setTimeout(() => { if (M === s) finish('상대가 응답하지 않았어요.', true); }, 60000);
-  tell(p, { t: 'ask', id: s.id, what: s.what, ...extra });
+  tell(p, { t: 'ask', id: s.id, what: s.what, prev: R?.peerId === p.id ? R.id : undefined, ...extra });
   drawSending();
 }
 
@@ -404,7 +458,10 @@ function request(s, peerId, extra) {
    화면이 꺼진 휴대폰에서는 보낼 화면이 없다. 그래서 링크나 파일을 넘기고 상대 기기가 직접 재생한다.
    넘긴 뒤(kept)에는 보낸 기기와의 연결이 끊겨도 재생을 멈추지 않는다. */
 const mb = n => n < 1e6 ? `${Math.ceil(n / 1e3)}KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)}MB` : `${(n / 1e9).toFixed(1)}GB`;
-const HANDED = s => `${s.who}에서 영상을 재생해요. 이제 이 기기의 화면을 꺼도 돼요.`;
+function handOver(s) {
+  setRemote({ id: s.id, peerId: s.peer.id, who: s.who, title: s.title });
+  finish(`${s.who}에서 재생해요. 이제 이 기기의 화면을 꺼도 돼요.`);
+}
 function readLink(text) {   // 재생할 수 있는 주소만 { yt, at } 또는 { url }로 돌려준다
   let u;
   try { u = new URL(/^https?:/i.test(text) ? text : 'https://' + text); } catch { return null; }
@@ -424,26 +481,34 @@ function openMenu(id) {
   menuFor = id;
   $('menu-title').textContent = `${p.name}에 보내기`;
   $('way-screen').hidden = !canSend;
-  $('screen-note').textContent = myKind === 'computer' ? '' : '화면이 꺼지면 함께 멈춰요.';
+  $('screen-note').textContent = myKind === 'computer' ? '' : '미러링이라 이 기기의 화면이 꺼지면 함께 멈춰요.';
   $('menu').showModal();
 }
 $('menu-close').onclick = () => $('menu').close();
 $('pick-screen').onclick = () => { $('menu').close(); mirrorTo(menuFor); };
-$('way-link').onsubmit = e => {
-  e.preventDefault();
+$('paste').hidden = !navigator.clipboard?.readText;
+$('paste').onclick = async () => {
+  let text = '';
+  try { text = (await navigator.clipboard.readText()).trim(); } catch {}
+  if (!$('menu').open) return;
+  $('link').value = (/https?:\/\/\S+/.exec(text) || [text])[0].slice(0, 2000);
+  playTyped();
+};
+$('way-link').onsubmit = e => { e.preventDefault(); playTyped(); };
+function playTyped() {
   const text = $('link').value.trim();
-  if (!readLink(text)) { $('link').focus(); $('link').setCustomValidity('YouTube 링크나 .mp4 같은 영상 파일 주소를 넣어 주세요.'); return $('link').reportValidity(); }
+  if (!readLink(text)) { $('link').focus(); $('link').setCustomValidity('YouTube에서 공유 → 링크 복사를 누른 뒤 다시 눌러 주세요. .mp4 같은 영상 파일 주소도 돼요.'); return $('link').reportValidity(); }
   if (M) return;
   $('menu').close(); $('link').value = '';
-  request(M = { id: rand(), dir: 'out', what: 'link', who: '' }, menuFor, { link: text });
-};
+  request(M = { id: rand(), dir: 'out', what: 'link', who: '', title: readLink(text).yt ? 'YouTube 영상' : '링크 영상' }, menuFor, { link: text });
+}
 $('link').oninput = () => $('link').setCustomValidity('');
 $('pick-file').onclick = () => { $('menu').close(); $('file').value = ''; $('file').click(); };
 $('file').onchange = e => {
   const f = e.target.files[0];
   if (!f || M) return;
   if (!f.size) return toast('빈 파일은 보낼 수 없어요.');
-  request(M = { id: rand(), dir: 'out', what: 'file', who: '', raw: f, moved: 0 }, menuFor, { file: { name: f.name, size: f.size, type: f.type } });
+  request(M = { id: rand(), dir: 'out', what: 'file', who: '', raw: f, moved: 0, title: f.name }, menuFor, { file: { name: f.name, size: f.size, type: f.type } });
 };
 async function sendFile(s, ch) {
   const f = s.raw, HIGH = 8 * 1024 * 1024, chunk = Math.min(65536, s.pc.sctp?.maxMessageSize || 65536);
@@ -481,6 +546,11 @@ function takeFile(s, ch) {
 function playMovie(s, src) {
   const v = el('video', { controls: true, autoplay: true, playsInline: true, src });
   v.onerror = () => { if (M === s) finish('이 브라우저에서 재생할 수 없는 영상이에요.'); };
+  s.player = {
+    play: () => v.play().catch(() => {}), pause: () => v.pause(), seek: n => { v.currentTime = n; }, volume: n => { v.volume = n / 100; v.muted = !n; },
+    state: () => ({ at: v.currentTime, len: Number.isFinite(v.duration) ? v.duration : 0, paused: v.paused, volume: v.muted ? 0 : Math.round(v.volume * 100) }),
+  };
+  v.onplay = v.onpause = v.onseeked = v.onvolumechange = v.onloadedmetadata = report;
   $('player').replaceChildren(v); drawStage();
   v.play().catch(() => {});   // 자동 재생이 막히면 재생 버튼을 누르면 된다
 }
@@ -488,9 +558,72 @@ function playLink(s) {
   s.kept = true;
   if (s.link.url) return playMovie(s, s.link.url);
   const f = el('iframe', { title: 'YouTube 영상', allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowFullscreen: true, referrerPolicy: 'strict-origin-when-cross-origin' });
-  f.src = `https://www.youtube.com/embed/${s.link.yt}?autoplay=1&playsinline=1&rel=0${s.link.at ? `&start=${s.link.at}` : ''}`;
+  f.src = `https://www.youtube.com/embed/${s.link.yt}?autoplay=1&playsinline=1&rel=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${s.link.at ? `&start=${s.link.at}` : ''}`;
   $('player').replaceChildren(f); drawStage();
+  loadYT().then(YT => {   // 리모컨용. 불러오지 못해도 영상은 재생된다
+    if (M !== s) return;
+    const y = new YT.Player(f, { events: {
+      onReady: () => {
+        if (M !== s) return;
+        s.player = {
+          play: () => y.playVideo(), pause: () => y.pauseVideo(), seek: n => y.seekTo(n, true), volume: n => { n ? y.unMute() : y.mute(); y.setVolume(n); },
+          state: () => ({ at: y.getCurrentTime() || 0, len: y.getDuration() || 0, paused: ![1, 3].includes(y.getPlayerState()), volume: y.isMuted() ? 0 : y.getVolume(), title: y.getVideoData?.()?.title }),
+        };
+        report();
+      },
+      onStateChange: report,
+      onError: e => { if (M === s) finish([101, 150].includes(e.data) ? '이 영상은 YouTube 밖에서 재생할 수 없게 되어 있어요. 화면 그대로 보여주기를 써 보세요.' : 'YouTube 영상을 재생하지 못했어요.'); },
+    } });
+  }, () => {});
 }
+let ytReady;
+function loadYT() {
+  return ytReady ||= new Promise((ok, no) => {
+    window.onYouTubeIframeAPIReady = () => ok(window.YT);
+    document.head.append(el('script', { src: 'https://www.youtube.com/iframe_api', onerror: () => { ytReady = null; no(); } }));
+  });
+}
+function report() {   // 받는 쪽이 재생 상태를 휴대폰에 알린다
+  if (M?.dir === 'in' && M.kept && M.peer.open) tell(M.peer, { t: 'now', id: M.id, ready: !!M.player, ...M.player?.state() });
+}
+setInterval(report, 1000);
+
+/* 리모컨: 넘긴 영상을 보낸 기기에서 조작한다. 새로고침해도 남도록 탭에 저장한다. */
+let R = null;   // { id, peerId, who, title, on: 마지막 재생 상태 }
+try { const o = JSON.parse(store.get('sessionStorage', 'mirror-remote')); if (o?.id && o.peerId) R = o; } catch {}
+function setRemote(o) {
+  R = o;
+  store.set('sessionStorage', 'mirror-remote', JSON.stringify(o));
+  drawRemote();
+}
+const clock = n => { n = Math.floor(n); const h = Math.floor(n / 3600), m = Math.floor(n / 60) % 60, s = String(n % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`; };
+const remotePeer = () => { const p = R && peers.get(R.peerId); return p?.open ? p : null; };
+let holding = '';   // 손으로 끄는 동안에는 상태로 덮어쓰지 않는다
+function drawRemote() {
+  $('remote').hidden = !R;
+  if (!R) return;
+  const on = R.on, ready = !!remotePeer() && !!on?.ready;
+  $('remote-title').textContent = clip(on?.title, 120) || R.title;
+  $('remote-text').textContent = !remotePeer() ? `${R.who}에 다시 연결하는 중… 영상은 그대로 재생돼요.` : `${R.who}에서 ${on?.paused ? '멈춰 있어요' : '재생 중'}`;
+  $('remote-body').className = ready ? '' : 'off';
+  for (const id of ['seek', 'back', 'toggle', 'ahead', 'volume']) $(id).disabled = !ready;
+  $('toggle').textContent = on?.paused ? '재생' : '일시정지';
+  const len = on?.len || 0;
+  if (!len) $('seek').disabled = true;
+  if (holding !== 'seek') { $('seek').value = len ? on.at / len * 1000 : 0; $('now').textContent = clock(on?.at || 0); }
+  $('length').textContent = len ? clock(len) : '';
+  if (holding !== 'volume') $('volume').value = on?.volume ?? 100;
+  $('remote-stop').textContent = remotePeer() ? '재생 끝내기' : '리모컨 닫기';
+}
+function cmd(what, n) { const p = remotePeer(); if (p) tell(p, { t: 'cmd', id: R.id, do: what, n }); }
+$('toggle').onclick = () => cmd(R?.on?.paused ? 'play' : 'pause');
+$('back').onclick = () => cmd('seek', Math.max(0, (R?.on?.at || 0) - 10));
+$('ahead').onclick = () => cmd('seek', Math.min(R?.on?.len || 1e5, (R?.on?.at || 0) + 10));
+$('seek').oninput = () => { holding = 'seek'; $('now').textContent = clock($('seek').value / 1000 * (R?.on?.len || 0)); };
+$('seek').onchange = () => { cmd('seek', $('seek').value / 1000 * (R?.on?.len || 0)); setTimeout(() => holding = '', 600); };
+$('volume').oninput = () => { holding = 'volume'; cmd('volume', +$('volume').value); };
+$('volume').onchange = () => setTimeout(() => holding = '', 600);
+$('remote-stop').onclick = () => { cmd('stop'); setRemote(null); };
 function mirrorPc(s) {
   const pc = s.pc = new RTCPeerConnection({ iceServers: [] });
   clearTimeout(s.timer);
@@ -503,7 +636,7 @@ function mirrorPc(s) {
     const ch = pc.createDataChannel('file', { negotiated: true, id: 1 });
     ch.binaryType = 'arraybuffer';
     if (s.dir === 'in') takeFile(s, ch);
-    else { ch.onopen = () => sendFile(s, ch); ch.onmessage = () => { if (M === s) finish(HANDED(s)); }; }
+    else { ch.onopen = () => sendFile(s, ch); ch.onmessage = () => { if (M === s) handOver(s); }; }
   }
   pc.onconnectionstatechange = () => {
     if (M !== s || s.kept) return;
@@ -550,6 +683,7 @@ function finish(msg, notify) {
   if (!s) return;
   M = null;
   clearTimeout(s.timer);
+  if (s.dir === 'in' && s.kept) tell(s.peer, { t: 'over', id: s.id, why: msg === '보기를 멈췄어요.' ? '상대 기기에서 재생을 끝냈어요.' : msg });
   if (notify && s.peer) {
     if (s.ch?.readyState === 'open') s.ch.send('stop');
     tell(s.peer, { t: 'stop', id: s.id });
@@ -557,7 +691,7 @@ function finish(msg, notify) {
   s.stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
   if (s.pc) setTimeout(() => s.pc.close(), notify ? 300 : 0);   // 멈춤 알림이 나갈 시간을 준다
   if ($('ask').open) $('ask').close();
-  document.title = '와이파이 화면 미러링';
+  document.title = '와이파이 영상 보내기';
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   try { $('video').webkitDisplayingFullscreen && $('video').webkitExitFullscreen(); } catch {}
   $('video').srcObject = null; $('video').muted = true;
@@ -575,7 +709,7 @@ function answerAsk(accept) {
   s.ok = true;
   resetView(); clearInterval(watchTimer);
   if (s.what === 'screen') watchTimer = setInterval(watch, TICK);
-  $('ask').close(); document.title = '와이파이 화면 미러링';
+  $('ask').close(); document.title = '와이파이 영상 보내기';
   $('video').muted = false;
   if (s.what !== 'link') s.timer = setTimeout(() => { if (M === s && !s.pc) finish('화면을 연결하지 못했어요.', true); }, 15000);
   tell(s.peer, { t: 'yes', id: s.id });
@@ -767,6 +901,7 @@ const ICON = {
 };
 const nodes = new Map();
 function showPeers() {
+  drawRemote();
   const list = [...peers.values()].filter(p => p.open);
   const stuck = !list.length && [...peers.values()].some(p => p.tries >= 2);
   $('empty').hidden = list.length > 0; $('peer-hint').hidden = !list.length;
@@ -784,7 +919,7 @@ function showPeers() {
     }
     n.name.textContent = p.name;
     n.b.disabled = !!M;
-    n.sub.textContent = canSend ? '화면이나 영상 보내기' : '영상 보내기';
+    n.sub.textContent = R?.peerId === p.id ? '다른 영상 보내기' : '영상 보내기';
   }
 }
 function showSupport() {
@@ -796,7 +931,7 @@ function showSupport() {
 $('name').onchange = () => {
   myName = clip($('name').value, 24) || myName;
   $('name').value = myName; store.set('localStorage', 'share-name', myName);
-  for (const p of peers.values()) tell(p, { t: 'name', name: myName, can: canSend });
+  for (const p of peers.values()) tell(p, { t: 'name', name: myName, can: canSend, v: 2 });
 };
 $('name').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); };
 
@@ -819,6 +954,7 @@ async function findRoom() { const ip = await publicIp(); if (ip && ip !== myIp) 
 
 async function start() {
   showSupport();
+  drawRemote();
   if (!window.RTCPeerConnection || !crypto.subtle) {
     $('empty-title').textContent = '이 브라우저에서는 쓸 수 없어요.';
     $('empty-text').textContent = 'https 주소로 열었는지 확인하고, 크롬·사파리·삼성 인터넷 최신 버전에서 열어 주세요.';
@@ -851,6 +987,7 @@ async function start() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   for (const b of brokers) if (b.ws?.readyState > 1) { b.wait = 1500; b.open(); }
+  for (const p of peers.values()) check(p);
   hello(); awake();
 });
 addEventListener('online', () => { for (const p of peers.values()) p.tries = 0; findRoom(); hello(); });
