@@ -15,6 +15,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.DownloadListener;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -48,6 +49,7 @@ public class MainActivity extends Activity {
     };
     private FrameLayout root;
     private WebView web;
+    private NativePlayer player;
     private TextView message;
     private WifiManager.MulticastLock multicast;
     private boolean failed;
@@ -88,7 +90,7 @@ public class MainActivity extends Activity {
             askForWebView();
             return;
         }
-        web.setBackgroundColor(Color.BLACK);
+        web.setBackgroundColor(Color.TRANSPARENT);   // 뒤에 나오는 영상이 비치게 한다
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -97,8 +99,15 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setTextZoom(100);
         String agent = settings.getUserAgentString();
-        settings.setUserAgentString(agent + " WifiScreenApp/1.1");
+        settings.setUserAgentString(agent + " WifiScreenApp/1.2");
         web.setWebViewClient(new Client());
+        web.setDownloadListener(new DownloadListener() {   // 새 버전 설치 파일은 브라우저가 받는다
+            @Override public void onDownloadStart(String url, String agent, String disposition, String type, long length) {
+                openOutside(Uri.parse(url));
+            }
+        });
+        player = new NativePlayer(this, root, web);
+        web.addJavascriptInterface(player, "NativePlayer");
         root.addView(web, 0, fill());
         web.requestFocus();   // TV 리모컨의 버튼을 페이지가 받는다
 
@@ -176,6 +185,7 @@ public class MainActivity extends Activity {
 
         // API 26. 메모리가 부족해 페이지가 꺼지면 앱까지 꺼지지 않고 다시 연다.
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            player.close();
             root.removeView(view);
             view.destroy();
             openPage();
@@ -239,6 +249,8 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         if (web != null) {
+            player.close();
+            player.release();
             root.removeView(web);
             web.destroy();
         }
