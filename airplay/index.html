@@ -81,15 +81,18 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 :root:not(.app) #stage.content #controls{position:static;opacity:1!important;pointer-events:auto!important}
 /* 받는 화면 앱(android/): 기다리는 화면과 영상만 보인다. 버튼은 화면을 누를 때만 잠깐 나온다. */
 .app{color-scheme:dark;--bg:#000;--panel:#16241f;--ink:#e6f0ec;--soft:#9bb0a8;--line:#2a3d36;--deep:#1d5447;--good:#6fd6ae;--bad:#ff9280}
-.app main{display:none}
+.app main,.native #idle{display:none}
+.native{color-scheme:normal}
+.native,.native :is(body,#stage,#player){background:transparent!important}   /* 영상은 페이지 뒤에 나온다 */
 .app #offline{position:relative;z-index:1}
 .app #stage.idle #controls{opacity:0;pointer-events:none}
 #idle{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:22px;padding:24px;text-align:center}
 #idle h2{font-size:clamp(1.25rem,4.5vmin,2.5rem);line-height:1.35;max-width:22em}
 #idle p{color:var(--soft);max-width:34em;font-size:clamp(1rem,2.4vmin,1.5rem)}
 #idle #qr{width:min(34vmin,190px)}
+#idle #idle-old{color:var(--mark)}
 #idle input{width:14em;max-width:100%;min-height:48px;border:0;border-radius:8px;background:transparent;color:var(--soft);text-align:center;font-size:clamp(1rem,2.4vmin,1.5rem)}
-#get-app .btn{display:grid;place-items:center;margin-top:10px;text-decoration:none}
+:is(#get-app,#idle) .btn{display:grid;place-items:center;margin-top:10px;text-decoration:none}
 .way{display:grid;gap:8px;margin-top:18px}
 .way p{margin:0}
 .way input{width:100%;min-height:48px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font-size:16px}
@@ -188,6 +191,8 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 <div id="idle" hidden>
   <h2 id="idle-title" role="status"></h2>
   <p id="idle-text"></p>
+  <p id="idle-old" hidden>새 버전 앱이 나왔어요. 이 기기의 브라우저에서 사이트를 열어 다시 설치해 주세요.</p>
+  <a class="btn go" id="idle-update" href="screen.apk" hidden>새 버전 앱 설치하기</a>
 </div>
 <div id="stage" hidden>
   <div id="view"><video id="video" playsinline autoplay muted></video></div>
@@ -256,8 +261,9 @@ let toastTimer;
 function toast(msg) { $('toast').textContent = msg; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, /\([A-Z]\)$/.test(msg) ? 20000 : 4500); }
 
 const ua = navigator.userAgent;
-const app = /WifiScreenApp\//.test(ua);   // android/의 받는 화면 앱 안에서 열렸다
-document.documentElement.classList.toggle('app', app);
+const app = Number(/WifiScreenApp\/([\d.]+)/.exec(ua)?.[1] || 0);   // android/의 받는 화면 앱 안에서 열렸으면 앱의 버전
+const APP = 1.2;   // screen.apk의 버전. 낮은 앱에는 새로 설치하라고 알린다
+document.documentElement.classList.toggle('app', !!app);
 const iPad = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 const myKind = iPad || (/Android/.test(ua) && !/Mobile/.test(ua)) ? 'tablet' : /iPhone|Android|Mobile/.test(ua) ? 'phone' : 'computer';
 const device = app ? '받는 화면' : iPad ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? (myKind === 'tablet' ? '안드로이드 태블릿' : '안드로이드 폰') : /Windows/.test(ua) ? '윈도우 PC' : /Mac/.test(ua) ? 'Mac' : 'PC';
@@ -725,6 +731,7 @@ function takeBlocks(s, ch) {
     const i = now;
     s.blocks[i] = new Blob(parts); s.moved += held; s.took = Date.now() - s.began; flight.delete(i); now = -1; parts = [];
     for (const f of s.waiting.get(i) || []) f(); s.waiting.delete(i);
+    s.native?.put(i);
     if (s.moved === s.file.size) {
       s.kept = true; ch.send('got');
       if (!s.streaming) playWhole(s); else { drawStage(); report(); }
@@ -732,7 +739,7 @@ function takeBlocks(s, ch) {
   };
 }
 const mime = s => s.file.type === 'video/quicktime' ? 'video/mp4' : s.file.type || 'video/mp4';
-function playWhole(s) { s.url = URL.createObjectURL(new Blob(s.blocks, { type: s.file.type })); playMovie(s, s.url); report(); }
+function playWhole(s) { if (playNative(s)) return report(); s.url = URL.createObjectURL(new Blob(s.blocks, { type: s.file.type })); playMovie(s, s.url); report(); }
 let streamer;   // 쓸 수 없는 브라우저에서는 다 받은 뒤 재생한다
 function readyStreamer() {
   return streamer ||= (async () => {
@@ -752,12 +759,91 @@ navigator.serviceWorker?.addEventListener('message', async e => {
   port.postMessage(M === s ? { data: s.blocks[i].slice(from - i * BLOCK), type: mime(s), size: s.file.size } : null);
 });
 async function playStream(s) {
+  if (playNative(s)) return;
   if (!await readyStreamer() || M !== s || s.kept) return;
   s.streaming = true;
   playMovie(s, `stream/${s.id}`, () => {   // 받으면서 재생할 수 없는 형식이면 다 받은 뒤 다시 해 본다
     s.streaming = false; s.player = null; $('player').replaceChildren();
     if (s.kept) playWhole(s); else drawStage();
   });
+}
+/* 앱의 기본 플레이어로 재생 (android/src/NativePlayer.java)
+   WebView 안의 <video>는 안드로이드 TV에서 화면을 절반쯤 놓쳤다. 앱이 있으면 조각을 앱에 넘겨 재생하고,
+   앱이 재생하지 못하면 이 페이지의 플레이어로 돌아간다. */
+const native = app && window.NativePlayer;
+native && native.close();   // 페이지가 다시 열렸으면 남은 재생을 끝낸다
+function playNative(s) {
+  if (!native || s.noNative) return false;
+  const url = s.link?.url || '';
+  if (!url && !native.open(s.id, s.file.size)) return false;
+  const count = s.blocks?.length || 0, given = new Set();
+  let ready = false, want = true, on = false, shown = false, startedAt = 0, stops = 0, lost = 0, holdFrom = 0, volume = 100;
+  let st = { at: 0, len: 0 };
+  const read = () => { try { st = { ...st, ...JSON.parse(native.state()) }; } catch {} return st; };
+  const n = s.native = {
+    hold: true,
+    async put(i) {
+      if (given.has(i) || !(s.blocks[i] instanceof Blob)) return;
+      given.add(i);
+      const data = await new Promise(done => { const f = new FileReader(); f.onload = () => done(f.result); f.onerror = () => done(''); f.readAsDataURL(s.blocks[i]); });
+      if (M !== s || s.native !== n) return;
+      if (!data) return n.fail();
+      native.write(s.id, i, data.slice(data.indexOf(',') + 1));
+      if (shown) s.blocks[i] = true;   // 앱이 갖고 있으니 메모리를 비운다
+    },
+    event(what, value) {
+      if (what === 'need' && count) { s.head = value; if (!s.blocks[value]) { s.urgent.push(value); s.pump(); } }
+      if (what === 'ready') { ready = true; document.documentElement.classList.add('native'); tick(); drawStage(); report(); }
+      if (what === 'shown') { shown = true; for (const i of given) s.blocks[i] = true; }
+      if (what === 'ended') { want = on = false; report(); }
+      if (what === 'error') n.fail();
+    },
+    fail() {   // 앱이 재생하지 못했다. 조각이 남아 있으면 이 페이지에서 재생한다
+      n.close(); s.native = s.player = s.lag = null; s.noNative = true;
+      if (url) return playMovie(s, url);
+      if (s.blocks.includes(true)) return finish('영상을 재생하지 못했어요. 다시 보내 주세요.', !s.kept);
+      s.streaming = false;
+      if (s.kept) playWhole(s); else playStream(s);
+      drawStage();
+    },
+    close() { clearInterval(timer); native.close(); document.documentElement.classList.remove('native'); },
+  };
+  // 재생할 곳 앞으로 받아 둔 만큼을 보고 재생하거나 잠깐 기다린다
+  const enough = () => {
+    if (!count || s.kept) return true;
+    const from = Math.min(count - 1, Math.floor(st.len ? st.at / st.len * count : 0));
+    let to = from;
+    while (to < count && s.blocks[to]) to++;
+    if (to === count) return true;
+    if (on) return to - from >= 2;
+    const speed = s.took > 0 ? s.moved / s.took : 0;   // 바이트/밀리초
+    return to - from >= 4 && speed > 0 && (count - to) * BLOCK / speed < (st.len - st.at) * 1000 * .8;   // 영상이 끝나기 전에 다 받을 수 있을 때 시작한다
+  };
+  function tick() {
+    if (M !== s || s.native !== n) return clearInterval(timer);
+    if (!ready) return;
+    read();
+    const go = want && enough(), hold = want && !go;
+    if (go && !on) { on = true; startedAt ||= Date.now(); native.play(); }
+    else if (!go && on) { on = false; native.pause(); if (hold) stops++; }
+    if (hold && startedAt) holdFrom ||= Date.now();
+    else if (holdFrom) { lost += Date.now() - holdFrom; holdFrom = 0; }
+    if (n.hold !== hold) { n.hold = hold; drawStage(); } else if (hold) drawStage();
+    if (startedAt && on && !shown && st.w && Date.now() - startedAt > 10000) n.fail();   // 소리만 나고 화면이 안 나온다
+  }
+  const timer = setInterval(tick, 500);
+  s.player = {
+    play: () => { want = true; tick(); }, pause: () => { want = false; tick(); },
+    seek: x => { st.at = x; if (count && st.len) s.head = Math.min(count - 1, Math.floor(x / st.len * count)); native.seek(x); }, volume: x => { volume = x; native.volume(x); },
+    state: () => ({ at: st.at, len: st.len, paused: !want, volume }),
+  };
+  s.lag = () => lagText(s, { w: st.w, h: st.h, dropped: st.dropped, total: st.frames, stops, lost: lost + (holdFrom && Date.now() - holdFrom), len: st.len, how: '앱 플레이어' });
+  s.streaming = true;
+  $('player').replaceChildren();
+  s.blocks?.forEach((b, i) => b && n.put(i));
+  native.start(s.id, url);
+  drawStage();
+  return true;
 }
 function playMovie(s, src, failed) {
   const v = el('video', { controls: !app, autoplay: true, playsInline: true, src });
@@ -781,18 +867,22 @@ function watchLag(s, v) {
   v.onwaiting = () => { if (v.currentTime > 1 && !v.seeking && !from) { stops++; from = Date.now(); } };
   v.onplaying = () => { if (from) lost += Date.now() - from; from = 0; };
   s.lag = () => {
-    const q = v.getVideoPlaybackQuality?.(), rate = n => `${(n / 1e6).toFixed(1)}MB/s`, out = [];
-    if (v.videoWidth) out.push(`${v.videoWidth}×${v.videoHeight}`);
-    if (q?.totalVideoFrames) out.push(`놓친 화면 ${(q.droppedVideoFrames / q.totalVideoFrames * 100).toFixed(1)}% (${q.droppedVideoFrames}/${q.totalVideoFrames})`);
-    out.push(`멈춤 ${stops}번 ${Math.round((lost + (from && Date.now() - from)) / 1000)}초`);
-    if (s.took > 0) out.push(`받는 속도 ${rate(s.moved / s.took * 1000)}`);
-    if (s.file && v.duration > 0 && Number.isFinite(v.duration)) out.push(`필요한 속도 ${rate(s.file.size / v.duration)}`);
-    return out.join(' · ');
+    const q = v.getVideoPlaybackQuality?.();
+    return lagText(s, { w: v.videoWidth, h: v.videoHeight, dropped: q?.droppedVideoFrames, total: q?.totalVideoFrames, stops, lost: lost + (from && Date.now() - from), len: v.duration, how: '웹 플레이어' });
   };
+}
+function lagText(s, { w, h, dropped, total, stops, lost, len, how }) {
+  const rate = n => `${(n / 1e6).toFixed(1)}MB/s`, out = [how];
+  if (w) out.push(`${w}×${h}`);
+  if (total) out.push(`놓친 화면 ${(dropped / total * 100).toFixed(1)}% (${dropped}/${total})`);
+  out.push(`멈춤 ${stops}번 ${Math.round(lost / 1000)}초`);
+  if (s.took > 0) out.push(`받는 속도 ${rate(s.moved / s.took * 1000)}`);
+  if (s.file && len > 0 && Number.isFinite(len)) out.push(`필요한 속도 ${rate(s.file.size / len)}`);
+  return out.join(' · ');
 }
 function playLink(s) {
   s.kept = true;
-  if (s.link.url) return playMovie(s, s.link.url);
+  if (s.link.url) return playNative(s) || playMovie(s, s.link.url);
   s.silent = !app && navigator.userActivation?.hasBeenActive === false;
   const f = el('iframe', { title: 'YouTube 영상', allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowFullscreen: true, referrerPolicy: 'strict-origin-when-cross-origin' });
   f.src = `https://www.youtube.com/embed/${s.link.yt}?autoplay=1&playsinline=1&rel=0${s.silent ? '&mute=1' : ''}&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${s.link.at ? `&start=${s.link.at}` : ''}`;
@@ -950,7 +1040,7 @@ function finish(msg, notify) {
   const s = M;
   if (!s) return;
   M = null;
-  clearTimeout(s.timer); clearTimeout(s.gone);
+  clearTimeout(s.timer); clearTimeout(s.gone); s.native?.close();
   if (s.dir === 'in' && s.kept) tell(s.peer, { t: 'over', id: s.id, why: msg === '보기를 멈췄어요.' ? '상대 기기에서 재생을 끝냈어요.' : msg });
   if (notify && s.peer) {
     if (s.ch?.readyState === 'open') s.ch.send('stop');
@@ -1003,9 +1093,9 @@ function drawStage() {
   $('view').hidden = !screen; $('player').hidden = screen;
   $('auto').hidden = $('turn').hidden = $('full').hidden = !screen;   // 영상은 플레이어의 전체 화면 버튼을 쓴다
   if (!screen) {
-    $('sound').hidden = !M.silent; $('stage-msg').hidden = !!M.kept || !!M.streaming;
+    $('sound').hidden = !M.silent; $('stage-msg').hidden = M.native ? !M.native.hold : !!M.kept || !!M.streaming;
     if (M.streaming && !M.kept) $('stage-name').textContent += ` (받는 중 ${Math.floor(M.moved / M.file.size * 100)}%)`;
-    $('stage-text').textContent = M.live ? `영상을 받는 중… ${Math.floor(M.moved / M.file.size * 100)}%` : '연결하는 중…';
+    $('stage-text').textContent = M.native && (M.kept || !M.file) ? '영상을 여는 중…' : M.live ? `영상을 받는 중… ${Math.floor(M.moved / M.file.size * 100)}%` : '연결하는 중…';
     return;
   }
   $('stage-text').textContent = M.shaky ? '연결이 불안정해요. 다시 연결하는 중…' : '화면을 연결하는 중…';
@@ -1042,6 +1132,7 @@ window.screenApp = {
     if (M.ok) finish('보기를 멈췄어요.', !M.kept); else answerAsk(false);
     return true;
   },
+  event(id, what, value) { if (M?.id === id) M.native?.event(what, value); },   // 기본 플레이어에 생긴 일
   hide() { M?.player?.pause(); },   // 앱이 화면에서 사라졌다
   media(what) {   // TV 리모컨의 재생 버튼들
     const c = M?.player;
@@ -1289,7 +1380,7 @@ async function start() {
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);   // 새 버전을 받으려고 붙인 ?숫자는 보이지 않게 한다
   showSupport();
   $('get-app').hidden = app || !/Android/.test(ua);
-  if (app) { $('idle').hidden = false; $('name').setAttribute('aria-label', '이 화면의 이름'); $('idle').append($('qr'), $('name')); showPeers(); }
+  if (app) { $('idle').hidden = false; $('idle-old').hidden = app >= 1.2; $('idle-update').hidden = app >= APP || app < 1.2; $('idle-update').focus(); $('name').setAttribute('aria-label', '이 화면의 이름'); $('idle').append($('qr'), $('name')); showPeers(); }
   drawRemote(); showForget(); takeShared(); readyStreamer();
   $('howto').hidden = !(iPad || /iPhone/.test(ua));
   $('howto-url').textContent = `${location.origin}${location.pathname}#play=`;
