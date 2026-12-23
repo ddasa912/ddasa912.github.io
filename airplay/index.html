@@ -583,7 +583,7 @@ function openMenu(id) {
   menuFor = id;
   $('menu-title').textContent = `${p.name}에 보내기`;
   $('way-screen').hidden = !canSend;
-  $('screen-note').textContent = myKind === 'computer' ? '' : '미러링이라 이 기기의 화면이 꺼지면 함께 멈춰요.';
+  $('screen-note').textContent = myKind === 'computer' ? '' : '화면만 보내고 소리는 이 기기에서 나와요. 이 기기의 화면이 꺼지면 함께 멈춰요.';
   $('menu').showModal();
 }
 $('menu-close').onclick = () => $('menu').close();
@@ -945,7 +945,7 @@ function drawStage() {
   if (M?.dir !== 'in' || !M.ok) return;
   $('stage').hidden = false;
   const screen = M.what === 'screen';
-  $('stage-name').textContent = screen ? `${M.who}의 화면` : `${M.who}에서 보낸 영상`;
+  $('stage-name').textContent = screen ? `${M.who}의 화면${M.live && !M.audio ? ' (소리 없음)' : ''}` : `${M.who}에서 보낸 영상`;
   $('stage').classList.toggle('content', !screen);
   $('open-yt').hidden = !M.link?.yt || !!M.blocked;
   $('view').hidden = !screen; $('player').hidden = screen;
@@ -1103,7 +1103,7 @@ function drawSending() {
   const done = M.what === 'file' ? Math.floor(M.moved / M.raw.size * 100) : 0;
   $('send-title').textContent = M.live && M.what === 'file' ? `${M.who}에 영상을 보내는 중 ${done}%` : M.live ? `${M.who}에 내 화면을 보여주는 중` : M.ok || !M.peer?.open ? `${M.who}에 연결하는 중…` : `${M.who}의 수락을 기다리는 중…`;
   const paused = M.live && M.stream?.getVideoTracks()[0]?.muted;
-  $('send-text').textContent = paused ? '이 기기가 화면 공유를 잠시 멈췄어요.' : M.ok && !M.live || !M.peer?.open && !M.live ? '잠시만 기다려 주세요.' : M.shaky ? '연결이 불안정해요. 다시 연결하는 중…' : M.live && M.what === 'file' ? '받는 기기에서 곧 재생돼요. 다 보낼 때까지 이 페이지를 열어 두고 화면을 켜 두세요.' : M.live && myKind !== 'computer' ? '이 기기의 화면이 꺼지면 멈춰요. 꺼도 계속 보려면 영상 링크나 파일로 보내세요.' : M.live ? (M.stream.getAudioTracks().length ? '소리도 함께 나가고 있어요.' : '화면만 나가고 소리는 나가지 않아요.') : '상대 기기에서 보기를 눌러 주세요.';
+  $('send-text').textContent = paused ? '이 기기가 화면 공유를 잠시 멈췄어요.' : M.ok && !M.live || !M.peer?.open && !M.live ? '잠시만 기다려 주세요.' : M.shaky ? '연결이 불안정해요. 다시 연결하는 중…' : M.live && M.what === 'file' ? '받는 기기에서 곧 재생돼요. 다 보낼 때까지 이 페이지를 열어 두고 화면을 켜 두세요.' : M.live && myKind !== 'computer' ? `${M.stream.getAudioTracks().length ? '' : 'Safari의 화면 공유는 소리를 보내지 못해요. 소리는 이 기기에서 나와요. '}이 기기의 화면이 꺼지면 멈춰요. ${M.stream.getAudioTracks().length ? '꺼도 계속 보려면' : '받는 기기에서 소리까지 나오게 하려면'} 영상 링크나 파일로 보내세요.` : M.live ? (M.stream.getAudioTracks().length ? '소리도 함께 나가고 있어요.' : '화면만 나가고 소리는 나가지 않아요.') : '상대 기기에서 보기를 눌러 주세요.';
   showPeers(); awake();
 }
 $('send-stop').onclick = () => finish('보내기를 멈췄어요.', true);
