@@ -74,6 +74,9 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 #controls .btn.go{border-color:var(--mark)}
 #stage.content{display:flex;flex-direction:column}
 #player{flex:1;min-height:0} #player>*{display:block;width:100%;height:100%;border:0;background:#000}
+#player>.blocked{display:grid;place-content:center;justify-items:center;gap:18px;padding:24px;text-align:center}
+.blocked p{max-width:30em;opacity:.85}
+.blocked a{display:inline-flex;align-items:center;min-height:64px;padding:0 32px;border-radius:12px;background:var(--mark);color:var(--on-mark);font-size:1.25rem;font-weight:700;text-decoration:none}
 #stage.content #controls{position:static;opacity:1!important;pointer-events:auto!important}
 .way{display:grid;gap:8px;margin-top:18px}
 .way p{margin:0}
@@ -148,6 +151,7 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
   <div id="stage-msg" role="status"><span id="stage-text"></span></div>
   <div id="controls">
     <b id="stage-name"></b>
+    <button class="btn" id="open-yt" type="button" hidden>YouTube에서 열기</button>
     <button class="btn go" id="sound" type="button" hidden>소리 켜기</button>
     <button class="btn" id="auto" type="button" aria-pressed="true">영상 자동 확대 켬</button>
     <button class="btn" id="turn" type="button">돌리기</button>
@@ -572,10 +576,25 @@ function playLink(s) {
         report();
       },
       onStateChange: report,
-      onError: e => { if (M === s) finish([101, 150].includes(e.data) ? '이 영상은 YouTube 밖에서 재생할 수 없게 되어 있어요. 화면 그대로 보여주기를 써 보세요.' : 'YouTube 영상을 재생하지 못했어요.'); },
+      onError: e => {
+        if (M !== s) return;
+        if (e.data === 100) return finish('삭제됐거나 비공개인 영상이에요.');
+        // 101, 150: 영상 주인이 다른 사이트에서의 재생을 막았다. YouTube 앱이나 사이트에서는 나온다.
+        s.blocked = true; s.player = null;
+        const a = el('a', { href: ytPage(s), target: '_blank', rel: 'noopener', textContent: 'YouTube에서 열기', onclick: () => leaveToYT(s) });
+        $('player').replaceChildren(el('div', { className: 'blocked' },
+          el('h2', { textContent: [101, 150].includes(e.data) ? '이 영상은 YouTube에서만 재생할 수 있어요' : '여기서는 영상을 재생하지 못했어요' }),
+          el('p', { textContent: '버튼을 누르면 이 기기의 YouTube에서 이어서 나와요. 보낸 기기의 화면은 꺼도 돼요.' }), a));
+        a.focus(); drawStage(); report();
+      },
     } });
   }, () => {});
 }
+const ytPage = s => `https://www.youtube.com/watch?v=${s.link.yt}${s.link.at ? `&t=${s.link.at}s` : ''}`;
+function leaveToYT(s) {   // 링크가 열린 다음에 정리한다
+  setTimeout(() => { if (M === s) finish('YouTube에서 이어서 재생해요. 조작은 그 화면에서 해 주세요.'); }, 300);
+}
+$('open-yt').onclick = () => { const s = M; if (s?.link?.yt) { window.open(ytPage(s), '_blank', 'noopener'); leaveToYT(s); } };
 let ytReady;
 function loadYT() {
   return ytReady ||= new Promise((ok, no) => {
@@ -584,7 +603,7 @@ function loadYT() {
   });
 }
 function report() {   // 받는 쪽이 재생 상태를 휴대폰에 알린다
-  if (M?.dir === 'in' && M.kept && M.peer.open) tell(M.peer, { t: 'now', id: M.id, ready: !!M.player, ...M.player?.state() });
+  if (M?.dir === 'in' && M.kept && M.peer.open) tell(M.peer, { t: 'now', id: M.id, ready: !!M.player, blocked: !!M.blocked, ...M.player?.state() });
 }
 setInterval(report, 1000);
 
@@ -604,7 +623,7 @@ function drawRemote() {
   if (!R) return;
   const on = R.on, ready = !!remotePeer() && !!on?.ready;
   $('remote-title').textContent = clip(on?.title, 120) || R.title;
-  $('remote-text').textContent = !remotePeer() ? `${R.who}에 다시 연결하는 중… 영상은 그대로 재생돼요.` : `${R.who}에서 ${on?.paused ? '멈춰 있어요' : '재생 중'}`;
+  $('remote-text').textContent = !remotePeer() ? `${R.who}에 다시 연결하는 중… 영상은 그대로 재생돼요.` : on?.blocked ? `YouTube에서만 나오는 영상이에요. ${R.who}에서 “YouTube에서 열기”를 눌러 주세요.` : `${R.who}에서 ${on?.paused ? '멈춰 있어요' : '재생 중'}`;
   $('remote-body').className = ready ? '' : 'off';
   for (const id of ['seek', 'back', 'toggle', 'ahead', 'volume']) $(id).disabled = !ready;
   $('toggle').textContent = on?.paused ? '재생' : '일시정지';
@@ -728,6 +747,7 @@ function drawStage() {
   const screen = M.what === 'screen';
   $('stage-name').textContent = screen ? `${M.who}의 화면` : `${M.who}에서 보낸 영상`;
   $('stage').classList.toggle('content', !screen);
+  $('open-yt').hidden = !M.link?.yt || !!M.blocked;
   $('view').hidden = !screen; $('player').hidden = screen;
   $('auto').hidden = $('turn').hidden = $('full').hidden = !screen;   // 영상은 플레이어의 전체 화면 버튼을 쓴다
   if (!screen) {
