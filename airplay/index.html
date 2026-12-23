@@ -90,6 +90,14 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 #remote label{display:flex;align-items:center;gap:12px;white-space:nowrap;font-size:.925rem}
 #remote .off :is(input,.keys button){opacity:.45}
 .way.last{border-top:1px solid var(--line);padding-top:18px}
+.keep{display:flex;align-items:center;gap:10px;min-height:44px;margin:-8px 0 14px;font-size:.95rem}
+.keep input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--good)}
+#howto{background:var(--panel);border-radius:14px;padding:4px 18px}
+#howto summary{min-height:48px;display:flex;align-items:center;font-weight:700;cursor:pointer}
+#howto ol{margin:0 0 16px;padding-left:1.3em;display:grid;gap:8px;font-size:.925rem}
+#shared{background:var(--mark);color:var(--on-mark);border-radius:14px;padding:16px 18px;display:flex;gap:14px;align-items:center;justify-content:space-between}
+#shared p{font-size:.925rem}
+#shared .btn{border-color:currentColor}
 #menu-close{width:100%;margin-top:18px}
 #stage.idle{cursor:none} #stage.idle #controls:not(:focus-within){opacity:0;pointer-events:none}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -104,6 +112,10 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
   </div>
   <div class="layout">
     <div class="stack">
+      <section id="shared" hidden>
+        <div><h2>보낼 영상을 받았어요</h2><p>아래에서 재생할 기기를 누르세요.</p></div>
+        <button class="btn small" id="shared-no" type="button">취소</button>
+      </section>
       <section id="sending" aria-live="polite" hidden>
         <div><h2 id="send-title"></h2><p id="send-text"></p></div>
         <button class="btn go" id="send-stop" type="button">그만 보내기</button>
@@ -128,6 +140,17 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
         <ul id="peers"></ul>
         <div class="empty" id="empty"><p><b id="empty-title">아직 다른 기기가 없어요.</b></p><p id="empty-text">다른 기기에서 이 페이지를 열면 몇 초 안에 여기에 나타납니다.</p></div>
       </section>
+      <details id="howto" hidden>
+        <summary>YouTube 앱의 공유 버튼으로 바로 보내기</summary>
+        <ol>
+          <li>아이폰의 <b>단축어</b> 앱에서 새 단축어를 만들고 <b>URL 열기</b> 동작을 추가하세요.</li>
+          <li>주소 칸에 <span class="url" id="howto-url"></span> 를 붙여 넣고, 바로 뒤에 변수 <b>단축어 입력</b>을 넣으세요.</li>
+          <li>단축어 정보(ⓘ)에서 <b>공유 시트에서 보기</b>를 켜세요.</li>
+          <li>이제 YouTube에서 공유 → 더 보기 → 만든 단축어를 누르면 이 페이지가 열려요. 기기만 누르면 재생돼요.</li>
+        </ol>
+        <button class="btn" id="howto-copy" type="button" style="width:100%;margin-bottom:16px">주소 복사하기</button>
+      </details>
+      <button class="btn" id="forget" type="button" hidden>기억한 기기 모두 지우기</button>
       <section class="note" id="support" hidden>
         <h2>이 기기의 화면은 보낼 수 없어요</h2>
         <p id="support-text"></p>
@@ -181,6 +204,7 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 <dialog id="ask" aria-labelledby="ask-title">
   <h2 id="ask-title"></h2>
   <p id="ask-text"></p>
+  <label class="keep"><input type="checkbox" id="keep" checked> 다음부터 이 기기는 묻지 않고 바로 보기</label>
   <div class="row"><button class="btn" id="no">거절</button><button class="btn go" id="yes">보기</button></div>
 </dialog>
 <div id="toast" role="status" hidden></div>
@@ -218,8 +242,14 @@ store.set('localStorage', 'share-name', myName);
 $('name').value = myName;
 const myId = rand();
 
-const VERSION = 4;   // 기기끼리 주고받는 방식이 바뀌면 올린다. 낮은 기기에는 새로고침하라고 알린다
+const VERSION = 5;   // 기기끼리 주고받는 방식이 바뀌면 올린다. 낮은 기기에는 새로고침하라고 알린다
 const outdated = p => p.known && !(p.v >= VERSION);
+/* AirPlay가 처음 한 번만 확인하고 다음부터 바로 연결하는 것처럼, 받는 기기가 수락하면서 열쇠를 준다.
+   열쇠는 받는 기기마다 다르고, 기기끼리의 암호화된 연결로만 오간다. */
+const saved = k => { try { return JSON.parse(store.get('localStorage', k)) || {}; } catch { return {}; } };
+const deviceId = store.get('localStorage', 'mirror-device') || rand(8);
+store.set('localStorage', 'mirror-device', deviceId);
+function saveKey(where, k, v) { const all = { ...saved(where), [k]: v }; store.set('localStorage', where, JSON.stringify(all)); }
 const canSend = !!navigator.mediaDevices?.getDisplayMedia && !/Android/.test(ua);
 
 /* ---------- 중계소 (연결 정보 교환용 최소 MQTT 클라이언트) ---------- */
@@ -357,7 +387,7 @@ async function pickUp(p, m, room) {
 }
 function setCtl(p, pc, ch) {
   p.ctl = ch;
-  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, { t: 'name', name: myName, can: canSend, v: VERSION }); if (R?.peerId === p.id) tell(p, { t: 'resume', id: R.id }); rejoin(p); showPeers(); };
+  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, { t: 'name', name: myName, can: canSend, v: VERSION, dev: deviceId }); if (R?.peerId === p.id) tell(p, { t: 'resume', id: R.id }); rejoin(p); showPeers(); };
   ch.onclose = () => lost(p, pc);
   ch.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m && Object.hasOwn(handle, m.t)) handle[m.t](p, m); };
 }
@@ -392,7 +422,8 @@ const tell = (p, m) => { if (p.ctl?.readyState === 'open') { p.ctl.send(JSON.str
 let M = null;   // { id, dir: 'out'|'in', what: 'screen'|'link'|'file', peer, who, pc?, live, kept, timer, … }
 const mine = (p, m, dir) => M && M.id === m.id && M.peer === p && (!dir || M.dir === dir) ? M : null;
 const handle = {
-  name(p, m) { p.name = clip(m.name, 24) || p.name; p.can = m.can !== false; p.v = m.v; p.known = true; showPeers(); },
+  name(p, m) { p.name = clip(m.name, 24) || p.name; p.can = m.can !== false; p.v = m.v; p.known = true; if (/^[0-9a-f]{16}$/.test(m.dev)) p.dev = m.dev; showPeers(); },
+  pair(p, m) { if (M?.dir === 'out' && M.peerId === p.id && p.dev && /^[0-9a-f]{32}$/.test(m.key)) saveKey('mirror-keys', p.dev, m.key); },
   ping(p) { tell(p, { t: 'pong' }); },
   pong(p) { clearTimeout(p.checking); p.checking = 0; },
   resume(p, m) {   // 다시 켜진 휴대폰에 리모컨을 돌려준다
@@ -416,7 +447,7 @@ const handle = {
     if (M?.id === m.id) {   // 연결이 끊겼다 이어져서 다시 온 같은 요청
       if (M.dir !== 'in' || M.peerId !== p.id) return;
       M.peer = p; clearTimeout(M.gone);
-      if (M.ok) tell(p, { t: 'yes', id: m.id });
+      if (M.ok) tell(p, { t: 'yes', id: m.id, pull: M.pull });
       return;
     }
     const again = M?.kept && M.id === m.prev;   // 재생 중인 기기가 다음 영상을 보내면 다시 묻지 않는다
@@ -427,14 +458,15 @@ const handle = {
     M = { id: m.id, dir: 'in', what, peer: p, peerId: p.id, who: p.name, link, file: what === 'file' ? { name: clip(m.file.name, 120) || '영상', size, type: /^(video|audio)\/[\w.+-]+$/.test(m.file.type) ? m.file.type : '' } : null };
     $('ask-title').textContent = `${p.name}에서 ${what === 'screen' ? '화면을 보여주려고' : '영상을 보내려고'} 해요`;
     $('ask-text').textContent = what === 'screen' ? '수락하면 상대 화면이 이 기기에 나옵니다.' : what === 'file' ? `${M.file.name} (${mb(size)})` : link.yt ? 'YouTube 영상을 이 기기에서 재생합니다.' : link.url;
-    if (again) return answerAsk(true);
+    M.pull = what === 'file' && m.file.pull === true;
+    if (again || (typeof m.key === 'string' && Object.hasOwn(saved('mirror-trusted'), m.key))) return answerAsk(true, true);
     document.title = '(1) 보기 요청';
     $('ask').showModal(); showPeers();
     navigator.userActivation?.hasBeenActive && navigator.vibrate?.(200);
   },
-  yes(p, m) { const s = mine(p, m, 'out'); if (!s || s.ok) return; s.ok = true; if (s.what === 'link') handOver(s); else connect(s); },
+  yes(p, m) { const s = mine(p, m, 'out'); if (!s || s.ok) return; s.ok = true; s.pull = s.what === 'file' && m.pull === true; if (s.what === 'link') handOver(s); else connect(s); },
   no(p, m) { if (mine(p, m, 'out')) finish(m.why === 'busy' ? '상대 기기가 다른 화면을 보고 있어요.' : '상대가 거절했어요.'); },
-  offer(p, m) { const s = mine(p, m, 'in'); if (s?.ok && !s.kept && (!s.pc || s.what === 'screen')) showScreen(s, m.sdp); },
+  offer(p, m) { const s = mine(p, m, 'in'); if (s?.ok && !s.kept && (!s.pc || lasting(s))) showScreen(s, m.sdp); },
   answer(p, m) { const s = mine(p, m, 'out'); if (s?.pc?.signalingState === 'have-local-offer') s.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(() => dropped(s, 'S')); },
   stop(p, m) { if (mine(p, m) && !M.kept) finish(M.dir === 'in' ? '상대가 보내기를 멈췄어요.' : '상대가 보기를 멈췄어요.'); },
 };
@@ -471,13 +503,14 @@ function request(s, peerId, extra) {
 /* 끊김 견디기
    아이폰은 화면 선택 창이 뜨거나 다른 앱으로 가면 페이지가 잠깐 멈춰 연결이 끊길 수 있다.
    화면 공유 자체가 살아 있으면 끝내지 않고 다시 잇는다. 끝낼 때는 원인을 알 수 있게 괄호 안에 표시를 남긴다. */
+const lasting = s => s.what === 'screen' || s.pull;   // 끊겨도 이어서 할 수 있는 것
 function rejoin(p) {   // 상대와 (다시) 연결됐다
   const s = M;
   if (!s || s.kept || s.peerId !== p.id) return;
   s.peer = p; s.who = p.name; clearTimeout(s.gone);
   if (s.dir === 'out') {
-    if (!s.ok) tell(p, { t: 'ask', id: s.id, what: s.what, prev: R?.peerId === p.id ? R.id : undefined, ...s.extra });
-    else if (s.what === 'screen' && !s.live && !s.pc) connect(s);
+    if (!s.ok) tell(p, { t: 'ask', id: s.id, what: s.what, key: saved('mirror-keys')[p.dev], prev: R?.peerId === p.id ? R.id : undefined, ...s.extra });
+    else if (lasting(s) && !s.live && !s.pc) connect(s);
   }
   s.dir === 'out' ? drawSending() : drawStage();
 }
@@ -490,7 +523,7 @@ function waitPeer(p) {
 }
 function dropped(s, why) {   // 화면이 오가던 연결이 끊겼다
   if (M !== s || s.kept) return;
-  if (s.what !== 'screen') return finish(`상대 기기와 연결이 끊겼어요. (${why})`, true);
+  if (!lasting(s)) return finish(`상대 기기와 연결이 끊겼어요. (${why})`, true);
   const pc = s.pc;
   s.pc = s.ch = null; s.live = false; s.shaky = true;
   clearTimeout(s.timer); pc?.close();
@@ -524,10 +557,29 @@ function readLink(text) {   // 재생할 수 있는 주소만 { yt, at } 또는 
   }
   return u.protocol === 'https:' && /\.(mp4|m4v|mov|webm|ogv|m3u8|mp3|m4a)$/i.test(u.pathname) ? { url: u.href } : null;
 }
+let shared = '';   // 단축어 등에서 #play=주소 로 열면 기기만 눌러 바로 보낸다
+function takeShared() {
+  if (!location.hash.startsWith('#play=')) return;
+  let text = location.hash.slice(6);
+  try { text = decodeURIComponent(text); } catch {}
+  history.replaceState(null, '', location.pathname + location.search);
+  text = (/https?:\/\/\S+/.exec(text) || [''])[0];
+  shared = readLink(text) ? text : '';
+  if (!shared) toast('이 링크는 보낼 수 없어요. YouTube 링크나 영상 파일 주소만 돼요.');
+  $('shared').hidden = !shared;
+}
+addEventListener('hashchange', takeShared);
+$('shared-no').onclick = () => { shared = ''; $('shared').hidden = true; };
+function showForget() { $('forget').hidden = !Object.keys(saved('mirror-trusted')).length; }
+$('forget').onclick = () => { store.set('localStorage', 'mirror-trusted', '{}'); showForget(); toast('이제 어떤 기기든 다시 물어봐요.'); };
+function sendLink(text, id) {
+  request(M = { id: rand(), dir: 'out', what: 'link', who: '', title: readLink(text).yt ? 'YouTube 영상' : '링크 영상' }, id, { link: text });
+}
 let menuFor = '';
 function openMenu(id) {
   const p = peers.get(id);
   if (M || !p?.open) return;
+  if (shared) { const text = shared; $('shared-no').onclick(); return sendLink(text, id); }
   menuFor = id;
   $('menu-title').textContent = `${p.name}에 보내기`;
   $('way-screen').hidden = !canSend;
@@ -550,7 +602,7 @@ function playTyped() {
   if (!readLink(text)) { $('link').focus(); $('link').setCustomValidity('YouTube에서 공유 → 링크 복사를 누른 뒤 다시 눌러 주세요. .mp4 같은 영상 파일 주소도 돼요.'); return $('link').reportValidity(); }
   if (M) return;
   $('menu').close(); $('link').value = '';
-  request(M = { id: rand(), dir: 'out', what: 'link', who: '', title: readLink(text).yt ? 'YouTube 영상' : '링크 영상' }, menuFor, { link: text });
+  sendLink(text, menuFor);
 }
 $('link').oninput = () => $('link').setCustomValidity('');
 $('pick-file').onclick = () => { $('menu').close(); $('file').value = ''; $('file').click(); };
@@ -558,7 +610,7 @@ $('file').onchange = e => {
   const f = e.target.files[0];
   if (!f || M) return;
   if (!f.size) return toast('빈 파일은 보낼 수 없어요.');
-  request(M = { id: rand(), dir: 'out', what: 'file', who: '', raw: f, moved: 0, title: f.name }, menuFor, { file: { name: f.name, size: f.size, type: f.type } });
+  request(M = { id: rand(), dir: 'out', what: 'file', who: '', raw: f, moved: 0, title: f.name }, menuFor, { file: { name: f.name, size: f.size, type: f.type, pull: true } });
 };
 async function sendFile(s, ch) {
   const f = s.raw, HIGH = 8 * 1024 * 1024, chunk = Math.min(65536, s.pc.sctp?.maxMessageSize || 65536);
@@ -593,22 +645,109 @@ function takeFile(s, ch) {
     playMovie(s, s.url);
   };
 }
-function playMovie(s, src) {
+/* 받으면서 재생하기
+   받는 쪽이 1MB 조각을 골라서 달라고 한다. 플레이어가 지금 필요한 조각을 먼저 받고 나머지를 채운다.
+   다 받으면 보낸 기기는 꺼져도 된다. 플레이어와는 sw.js가 이어 준다. */
+const BLOCK = 1024 * 1024;
+function giveBlocks(s, ch) {
+  const f = s.raw, HIGH = 4 * BLOCK, sent = s.sent ||= new Set(), chunk = Math.min(65536, s.pc.sctp?.maxMessageSize || 65536);
+  let line = Promise.resolve();
+  ch.bufferedAmountLowThreshold = BLOCK;
+  const give = async i => {
+    const data = await f.slice(i * BLOCK, (i + 1) * BLOCK).arrayBuffer();
+    if (!data.byteLength) throw new Error('read');
+    if (ch.bufferedAmount > HIGH) await new Promise(r => { ch.onbufferedamountlow = r; ch.addEventListener('close', r); });
+    if (M !== s || ch.readyState !== 'open') return;
+    ch.send(String(i));
+    for (let o = 0; o < data.byteLength; o += chunk) ch.send(new Uint8Array(data, o, Math.min(chunk, data.byteLength - o)));
+    sent.add(i); s.moved = Math.min(f.size, sent.size * BLOCK); drawSending();
+  };
+  ch.onmessage = e => {
+    if (M !== s) return;
+    if (e.data === 'got') return handOver(s);
+    const i = Number(e.data);
+    if (Number.isInteger(i) && i >= 0 && i * BLOCK < f.size) line = line.then(() => give(i)).catch(() => { if (M === s && ch.readyState === 'open') finish('파일을 읽지 못했어요.', true); });
+  };
+}
+function takeBlocks(s, ch) {
+  const count = Math.ceil(s.file.size / BLOCK), len = i => Math.min(BLOCK, s.file.size - i * BLOCK);
+  s.blocks ||= new Array(count).fill(null); s.waiting ||= new Map(); s.urgent ||= []; s.head ||= 0; s.moved ||= 0;
+  const flight = new Set();
+  let now = -1, parts = [], held = 0;
+  const pump = s.pump = () => {
+    while (ch.readyState === 'open' && flight.size < 4) {
+      let i = -1;
+      while (s.urgent.length && i < 0) { const u = s.urgent.pop(); if (!s.blocks[u] && !flight.has(u)) i = u; }
+      for (let k = 0; k < count && i < 0; k++) { const j = (s.head + k) % count; if (!s.blocks[j] && !flight.has(j)) i = j; }
+      if (i < 0) return;
+      flight.add(i); ch.send(String(i));
+    }
+  };
+  ch.onopen = pump;
+  ch.onmessage = e => {
+    if (M !== s || s.kept) return;
+    if (typeof e.data === 'string') { now = Number(e.data); parts = []; held = 0; return; }
+    if (!flight.has(now)) return;
+    parts.push(e.data); held += e.data.byteLength;
+    if (held < len(now)) return;
+    if (held > len(now)) return finish('영상을 받지 못했어요.', true);
+    const i = now;
+    s.blocks[i] = new Blob(parts); s.moved += held; flight.delete(i); now = -1; parts = [];
+    for (const f of s.waiting.get(i) || []) f(); s.waiting.delete(i);
+    if (s.moved === s.file.size) {
+      s.kept = true; ch.send('got');
+      if (!s.streaming) playWhole(s); else { drawStage(); report(); }
+    } else { if (!s.tried) { s.tried = true; playStream(s); } pump(); drawStage(); }
+  };
+}
+const mime = s => s.file.type === 'video/quicktime' ? 'video/mp4' : s.file.type || 'video/mp4';
+function playWhole(s) { s.url = URL.createObjectURL(new Blob(s.blocks, { type: s.file.type })); playMovie(s, s.url); report(); }
+let streamer;   // 쓸 수 없는 브라우저에서는 다 받은 뒤 재생한다
+function readyStreamer() {
+  return streamer ||= (async () => {
+    if (!navigator.serviceWorker || !/^https?:$/.test(location.protocol)) return false;
+    await navigator.serviceWorker.register('sw.js');
+    if (!navigator.serviceWorker.controller) await Promise.race([sleep(4000), new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }))]);
+    return !!navigator.serviceWorker.controller;
+  })().catch(() => false);
+}
+navigator.serviceWorker?.addEventListener('message', async e => {
+  const port = e.ports[0], s = M, from = Number(e.data?.from);
+  if (!port) return;
+  if (!s?.blocks || s.id !== e.data.stream || !(from >= 0 && from < s.file.size)) return port.postMessage(null);
+  const i = Math.floor(from / BLOCK);
+  s.head = i;
+  if (!s.blocks[i]) await new Promise(r => { s.waiting.set(i, [...s.waiting.get(i) || [], r]); s.urgent.push(i); s.pump(); });
+  port.postMessage(M === s ? { data: s.blocks[i].slice(from - i * BLOCK), type: mime(s), size: s.file.size } : null);
+});
+async function playStream(s) {
+  if (!await readyStreamer() || M !== s || s.kept) return;
+  s.streaming = true;
+  playMovie(s, `stream/${s.id}`, () => {   // 받으면서 재생할 수 없는 형식이면 다 받은 뒤 다시 해 본다
+    s.streaming = false; s.player = null; $('player').replaceChildren();
+    if (s.kept) playWhole(s); else drawStage();
+  });
+}
+function playMovie(s, src, failed) {
   const v = el('video', { controls: true, autoplay: true, playsInline: true, src });
-  v.onerror = () => { if (M === s) finish('이 브라우저에서 재생할 수 없는 영상이에요.'); };
+  v.onerror = () => { if (M !== s || !v.isConnected) return; if (failed) return failed(); finish('이 브라우저에서 재생할 수 없는 영상이에요.'); };
   s.player = {
     play: () => v.play().catch(() => {}), pause: () => v.pause(), seek: n => { v.currentTime = n; }, volume: n => { v.volume = n / 100; v.muted = !n; },
     state: () => ({ at: v.currentTime, len: Number.isFinite(v.duration) ? v.duration : 0, paused: v.paused, volume: v.muted ? 0 : Math.round(v.volume * 100) }),
   };
   v.onplay = v.onpause = v.onseeked = v.onvolumechange = v.onloadedmetadata = report;
   $('player').replaceChildren(v); drawStage();
-  v.play().catch(() => {});   // 자동 재생이 막히면 재생 버튼을 누르면 된다
+  v.play().catch(e => {   // 누른 적 없는 페이지에서는 소리 있는 자동 재생이 막힌다. 소리 없이라도 틀고 버튼을 보인다
+    if (e?.name !== 'NotAllowedError' || M !== s) return;
+    s.silent = v.muted = true; v.play().catch(() => {}); drawStage();
+  });
 }
 function playLink(s) {
   s.kept = true;
   if (s.link.url) return playMovie(s, s.link.url);
+  s.silent = navigator.userActivation?.hasBeenActive === false;
   const f = el('iframe', { title: 'YouTube 영상', allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowFullscreen: true, referrerPolicy: 'strict-origin-when-cross-origin' });
-  f.src = `https://www.youtube.com/embed/${s.link.yt}?autoplay=1&playsinline=1&rel=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${s.link.at ? `&start=${s.link.at}` : ''}`;
+  f.src = `https://www.youtube.com/embed/${s.link.yt}?autoplay=1&playsinline=1&rel=0${s.silent ? '&mute=1' : ''}&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${s.link.at ? `&start=${s.link.at}` : ''}`;
   $('player').replaceChildren(f); drawStage();
   loadYT().then(YT => {   // 리모컨용. 불러오지 못해도 영상은 재생된다
     if (M !== s) return;
@@ -700,7 +839,8 @@ function mirrorPc(s) {
   if (s.what === 'file') {
     const ch = pc.createDataChannel('file', { negotiated: true, id: 1 });
     ch.binaryType = 'arraybuffer';
-    if (s.dir === 'in') takeFile(s, ch);
+    if (s.pull) s.dir === 'in' ? takeBlocks(s, ch) : giveBlocks(s, ch);
+    else if (s.dir === 'in') takeFile(s, ch);
     else { ch.onopen = () => sendFile(s, ch); ch.onmessage = () => { if (M === s) handOver(s); }; }
   }
   pc.onconnectionstatechange = () => {
@@ -765,6 +905,7 @@ function finish(msg, notify) {
     tell(s.peer, { t: 'stop', id: s.id });
   }
   s.stream?.getTracks().forEach(t => { t.onended = null; t.stop(); });
+  for (const list of s.waiting?.values() || []) for (const f of list) f();
   if (s.pc) setTimeout(() => s.pc.close(), notify ? 300 : 0);   // 멈춤 알림이 나갈 시간을 준다
   if ($('ask').open) $('ask').close();
   document.title = '와이파이 영상 보내기';
@@ -778,17 +919,19 @@ function finish(msg, notify) {
 }
 
 /* 받는 쪽 */
-function answerAsk(accept) {
+function answerAsk(accept, known) {
   const s = M;
   if (!s || s.dir !== 'in' || s.ok) return;
   if (!accept) { tell(s.peer, { t: 'no', id: s.id }); return finish(); }
   s.ok = true;
   resetView(); clearInterval(watchTimer);
   if (s.what === 'screen') watchTimer = setInterval(watch, TICK);
-  $('ask').close(); document.title = '와이파이 영상 보내기';
+  if ($('ask').open) $('ask').close();
+  document.title = '와이파이 영상 보내기';
+  if (!known && $('keep').checked) { const key = rand(16); saveKey('mirror-trusted', key, s.who); tell(s.peer, { t: 'pair', key }); showForget(); }
   $('video').muted = false;
   if (s.what !== 'link') s.timer = setTimeout(() => { if (M === s && !s.pc) finish('화면을 연결하지 못했어요. (N)', true); }, 45000);
-  tell(s.peer, { t: 'yes', id: s.id });
+  tell(s.peer, { t: 'yes', id: s.id, pull: s.pull });
   if (s.what === 'link') playLink(s);
   drawStage(); wakeControls(); awake();
 }
@@ -808,7 +951,8 @@ function drawStage() {
   $('view').hidden = !screen; $('player').hidden = screen;
   $('auto').hidden = $('turn').hidden = $('full').hidden = !screen;   // 영상은 플레이어의 전체 화면 버튼을 쓴다
   if (!screen) {
-    $('sound').hidden = true; $('stage-msg').hidden = !!M.kept;
+    $('sound').hidden = !M.silent; $('stage-msg').hidden = !!M.kept || !!M.streaming;
+    if (M.streaming && !M.kept) $('stage-name').textContent += ` (받는 중 ${Math.floor(M.moved / M.file.size * 100)}%)`;
     $('stage-text').textContent = M.live ? `영상을 받는 중… ${Math.floor(M.moved / M.file.size * 100)}%` : '연결하는 중…';
     return;
   }
@@ -824,7 +968,9 @@ function wakeControls() {
 }
 $('stage').onpointermove = $('stage').onpointerdown = $('stage').onkeydown = wakeControls;
 $('video').onloadeddata = drawStage;
-$('sound').onclick = () => { $('video').muted = false; play(); };
+$('sound').onclick = () => {
+  if (M?.silent) { M.silent = false; M.player?.volume(100); M.player?.play(); return drawStage(); }
+  $('video').muted = false; play(); };
 $('full').onclick = () => {
   if (document.fullscreenElement) return document.exitFullscreen();
   if ($('stage').requestFullscreen) return $('stage').requestFullscreen().then(layout, () => toast('전체 화면을 열 수 없어요.'));
@@ -957,7 +1103,7 @@ function drawSending() {
   const done = M.what === 'file' ? Math.floor(M.moved / M.raw.size * 100) : 0;
   $('send-title').textContent = M.live && M.what === 'file' ? `${M.who}에 영상을 보내는 중 ${done}%` : M.live ? `${M.who}에 내 화면을 보여주는 중` : M.ok || !M.peer?.open ? `${M.who}에 연결하는 중…` : `${M.who}의 수락을 기다리는 중…`;
   const paused = M.live && M.stream?.getVideoTracks()[0]?.muted;
-  $('send-text').textContent = paused ? '이 기기가 화면 공유를 잠시 멈췄어요.' : M.ok && !M.live || !M.peer?.open && !M.live ? '잠시만 기다려 주세요.' : M.shaky ? '연결이 불안정해요. 다시 연결하는 중…' : M.live && M.what === 'file' ? '다 보낼 때까지 이 페이지를 열어 두고 화면을 켜 두세요.' : M.live && myKind !== 'computer' ? '이 기기의 화면이 꺼지면 멈춰요. 꺼도 계속 보려면 영상 링크나 파일로 보내세요.' : M.live ? (M.stream.getAudioTracks().length ? '소리도 함께 나가고 있어요.' : '화면만 나가고 소리는 나가지 않아요.') : '상대 기기에서 보기를 눌러 주세요.';
+  $('send-text').textContent = paused ? '이 기기가 화면 공유를 잠시 멈췄어요.' : M.ok && !M.live || !M.peer?.open && !M.live ? '잠시만 기다려 주세요.' : M.shaky ? '연결이 불안정해요. 다시 연결하는 중…' : M.live && M.what === 'file' ? '받는 기기에서 곧 재생돼요. 다 보낼 때까지 이 페이지를 열어 두고 화면을 켜 두세요.' : M.live && myKind !== 'computer' ? '이 기기의 화면이 꺼지면 멈춰요. 꺼도 계속 보려면 영상 링크나 파일로 보내세요.' : M.live ? (M.stream.getAudioTracks().length ? '소리도 함께 나가고 있어요.' : '화면만 나가고 소리는 나가지 않아요.') : '상대 기기에서 보기를 눌러 주세요.';
   showPeers(); awake();
 }
 $('send-stop').onclick = () => finish('보내기를 멈췄어요.', true);
@@ -967,7 +1113,7 @@ addEventListener('pagehide', () => {
 });
 document.addEventListener('visibilitychange', () => {
   const s = M;
-  if (document.visibilityState === 'visible' && s?.dir === 'out' && s.what === 'screen' && s.ok && !s.live && !s.pc && s.peer?.open) connect(s);
+  if (document.visibilityState === 'visible' && s?.dir === 'out' && lasting(s) && s.ok && !s.live && !s.pc && s.peer?.open) connect(s);
 });
 
 let lock = null;   // 미러링 중에는 화면이 꺼지지 않게 한다
@@ -1016,7 +1162,7 @@ function showSupport() {
 $('name').onchange = () => {
   myName = clip($('name').value, 24) || myName;
   $('name').value = myName; store.set('localStorage', 'share-name', myName);
-  for (const p of peers.values()) tell(p, { t: 'name', name: myName, can: canSend, v: VERSION });
+  for (const p of peers.values()) tell(p, { t: 'name', name: myName, can: canSend, v: VERSION, dev: deviceId });
 };
 $('name').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); };
 
@@ -1039,7 +1185,10 @@ async function findRoom() { const ip = await publicIp(); if (ip && ip !== myIp) 
 
 async function start() {
   showSupport();
-  drawRemote();
+  drawRemote(); showForget(); takeShared(); readyStreamer();
+  $('howto').hidden = !(iPad || /iPhone/.test(ua));
+  $('howto-url').textContent = `${location.origin}${location.pathname}#play=`;
+  $('howto-copy').onclick = () => navigator.clipboard.writeText($('howto-url').textContent).then(() => toast('복사했어요.'), () => toast('복사하지 못했어요. 주소를 길게 눌러 복사해 주세요.'));
   if (!window.RTCPeerConnection || !crypto.subtle) {
     $('empty-title').textContent = '이 브라우저에서는 쓸 수 없어요.';
     $('empty-text').textContent = 'https 주소로 열었는지 확인하고, 크롬·사파리·삼성 인터넷 최신 버전에서 열어 주세요.';
@@ -1084,7 +1233,7 @@ async function update() {
   try {
     const res = await fetch(`${location.pathname}?v=${checkedAt}`, { cache: 'no-store' });
     const text = (await res.text()).replace(/\r\n?/g, '\n');
-    const busy = M || R || document.querySelector('dialog[open]') || document.activeElement === $('name');
+    const busy = M || R || shared || document.querySelector('dialog[open]') || document.activeElement === $('name');
     if (!res.ok || !text.includes('</html>') || text.includes(running) || busy) return;
     if (Date.now() - store.get('sessionStorage', 'mirror-updated') < 600000) return;   // 계속 다시 열리는 일을 막는다
     store.set('sessionStorage', 'mirror-updated', Date.now());
