@@ -562,7 +562,7 @@ function takeShared() {
   if (!location.hash.startsWith('#play=')) return;
   let text = location.hash.slice(6);
   try { text = decodeURIComponent(text); } catch {}
-  history.replaceState(null, '', location.pathname + location.search);
+  history.replaceState(null, '', location.pathname);
   text = (/https?:\/\/\S+/.exec(text) || [''])[0];
   shared = readLink(text) ? text : '';
   if (!shared) toast('이 링크는 보낼 수 없어요. YouTube 링크나 영상 파일 주소만 돼요.');
@@ -1184,6 +1184,7 @@ let myIp = null;
 async function findRoom() { const ip = await publicIp(); if (ip && ip !== myIp) { myIp = ip; await joinRoom('ip:' + ip); } }
 
 async function start() {
+  if (location.search) history.replaceState(null, '', location.pathname + location.hash);   // 새 버전을 받으려고 붙인 ?숫자는 보이지 않게 한다
   showSupport();
   drawRemote(); showForget(); takeShared(); readyStreamer();
   $('howto').hidden = !(iPad || /iPhone/.test(ua));
@@ -1198,7 +1199,7 @@ async function start() {
   const given = /^#r=([0-9a-f]{20})$/.exec(location.hash)?.[1];
   const code = given || store.get('sessionStorage', 'mirror-code') || rand(10);
   store.set('sessionStorage', 'mirror-code', code);
-  if (given) history.replaceState(null, '', location.pathname + location.search);
+  if (given) history.replaceState(null, '', location.pathname);
   if (/^https?:$/.test(location.protocol)) {
     const page = location.origin + location.pathname, q = qrcode(0, 'M');
     q.addData(`${page}#r=${code}`); q.make();
