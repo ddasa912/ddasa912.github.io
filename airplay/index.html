@@ -77,7 +77,18 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 #player>.blocked{display:grid;place-content:center;justify-items:center;gap:18px;padding:24px;text-align:center}
 .blocked p{max-width:30em;opacity:.85}
 .blocked a{display:inline-flex;align-items:center;min-height:64px;padding:0 32px;border-radius:12px;background:var(--mark);color:var(--on-mark);font-size:1.25rem;font-weight:700;text-decoration:none}
-#stage.content #controls{position:static;opacity:1!important;pointer-events:auto!important}
+:root:not(.app) #stage.content #controls{position:static;opacity:1!important;pointer-events:auto!important}
+/* 받는 화면 앱(android/): 기다리는 화면과 영상만 보인다. 버튼은 화면을 누를 때만 잠깐 나온다. */
+.app{color-scheme:dark;--bg:#000;--panel:#16241f;--ink:#e6f0ec;--soft:#9bb0a8;--line:#2a3d36;--deep:#1d5447;--good:#6fd6ae;--bad:#ff9280}
+.app main{display:none}
+.app #offline{position:relative;z-index:1}
+.app #stage.idle #controls{opacity:0;pointer-events:none}
+#idle{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:22px;padding:24px;text-align:center}
+#idle h2{font-size:clamp(1.25rem,4.5vmin,2.5rem);line-height:1.35;max-width:22em}
+#idle p{color:var(--soft);max-width:34em;font-size:clamp(1rem,2.4vmin,1.5rem)}
+#idle #qr{width:min(34vmin,190px)}
+#idle input{width:14em;max-width:100%;min-height:48px;border:0;border-radius:8px;background:transparent;color:var(--soft);text-align:center;font-size:clamp(1rem,2.4vmin,1.5rem)}
+#get-app .btn{display:grid;place-items:center;margin-top:10px;text-decoration:none}
 .way{display:grid;gap:8px;margin-top:18px}
 .way p{margin:0}
 .way input{width:100%;min-height:48px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font-size:16px}
@@ -140,6 +151,11 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
         <ul id="peers"></ul>
         <div class="empty" id="empty"><p><b id="empty-title">아직 다른 기기가 없어요.</b></p><p id="empty-text">다른 기기에서 이 페이지를 열면 몇 초 안에 여기에 나타납니다.</p></div>
       </section>
+      <section class="note" id="get-app" hidden>
+        <h2>이 기기에서 영상만 크게 보기</h2>
+        <p>받는 화면 앱을 설치하면 주소창과 버튼 없이 영상만 나와요.</p>
+        <a class="btn go" href="screen.apk" download>받는 화면 앱 내려받기</a>
+      </section>
       <details id="howto" hidden>
         <summary>YouTube 앱의 공유 버튼으로 바로 보내기</summary>
         <ol>
@@ -168,6 +184,10 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
     </aside>
   </div>
 </main>
+<div id="idle" hidden>
+  <h2 id="idle-title" role="status"></h2>
+  <p id="idle-text"></p>
+</div>
 <div id="stage" hidden>
   <div id="view"><video id="video" playsinline autoplay muted></video></div>
   <div id="player" hidden></div>
@@ -176,6 +196,7 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
     <b id="stage-name"></b>
     <button class="btn" id="open-yt" type="button" hidden>YouTube에서 열기</button>
     <button class="btn go" id="sound" type="button" hidden>소리 켜기</button>
+    <button class="btn" id="hold" type="button" hidden>일시정지</button>
     <button class="btn" id="auto" type="button" aria-pressed="true">영상 자동 확대 켬</button>
     <button class="btn" id="turn" type="button">돌리기</button>
     <button class="btn" id="full" type="button">전체 화면</button>
@@ -234,9 +255,11 @@ let toastTimer;
 function toast(msg) { $('toast').textContent = msg; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, /\([A-Z]\)$/.test(msg) ? 20000 : 4500); }
 
 const ua = navigator.userAgent;
+const app = /WifiScreenApp\//.test(ua);   // android/의 받는 화면 앱 안에서 열렸다
+document.documentElement.classList.toggle('app', app);
 const iPad = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 const myKind = iPad || (/Android/.test(ua) && !/Mobile/.test(ua)) ? 'tablet' : /iPhone|Android|Mobile/.test(ua) ? 'phone' : 'computer';
-const device = iPad ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? (myKind === 'tablet' ? '안드로이드 태블릿' : '안드로이드 폰') : /Windows/.test(ua) ? '윈도우 PC' : /Mac/.test(ua) ? 'Mac' : 'PC';
+const device = app ? '받는 화면' : iPad ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? (myKind === 'tablet' ? '안드로이드 태블릿' : '안드로이드 폰') : /Windows/.test(ua) ? '윈도우 PC' : /Mac/.test(ua) ? 'Mac' : 'PC';
 let myName = clip(store.get('localStorage', 'share-name'), 24) || `${device} ${10 + Math.floor(Math.random() * 90)}`;
 store.set('localStorage', 'share-name', myName);
 $('name').value = myName;
@@ -729,7 +752,7 @@ async function playStream(s) {
   });
 }
 function playMovie(s, src, failed) {
-  const v = el('video', { controls: true, autoplay: true, playsInline: true, src });
+  const v = el('video', { controls: !app, autoplay: true, playsInline: true, src });
   v.onerror = () => { if (M !== s || !v.isConnected) return; if (failed) return failed(); finish('이 브라우저에서 재생할 수 없는 영상이에요.'); };
   s.player = {
     play: () => v.play().catch(() => {}), pause: () => v.pause(), seek: n => { v.currentTime = n; }, volume: n => { v.volume = n / 100; v.muted = !n; },
@@ -745,7 +768,7 @@ function playMovie(s, src, failed) {
 function playLink(s) {
   s.kept = true;
   if (s.link.url) return playMovie(s, s.link.url);
-  s.silent = navigator.userActivation?.hasBeenActive === false;
+  s.silent = !app && navigator.userActivation?.hasBeenActive === false;
   const f = el('iframe', { title: 'YouTube 영상', allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowFullscreen: true, referrerPolicy: 'strict-origin-when-cross-origin' });
   f.src = `https://www.youtube.com/embed/${s.link.yt}?autoplay=1&playsinline=1&rel=0${s.silent ? '&mute=1' : ''}&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${s.link.at ? `&start=${s.link.at}` : ''}`;
   $('player').replaceChildren(f); drawStage();
@@ -788,6 +811,8 @@ function loadYT() {
   });
 }
 function report() {   // 받는 쪽이 재생 상태를 휴대폰에 알린다
+  $('hold').hidden = !app || M?.what === 'screen' || !M?.player;
+  if (!$('hold').hidden) $('hold').textContent = M.player.state().paused ? '재생' : '일시정지';
   if (M?.dir === 'in' && M.kept && M.peer.open) tell(M.peer, { t: 'now', id: M.id, ready: !!M.player, blocked: !!M.blocked, ...M.player?.state() });
 }
 setInterval(report, 1000);
@@ -933,7 +958,7 @@ function answerAsk(accept, known) {
   if (s.what !== 'link') s.timer = setTimeout(() => { if (M === s && !s.pc) finish('화면을 연결하지 못했어요. (N)', true); }, 45000);
   tell(s.peer, { t: 'yes', id: s.id, pull: s.pull });
   if (s.what === 'link') playLink(s);
-  drawStage(); wakeControls(); awake();
+  drawStage(); app ? $('stage').classList.add('idle') : wakeControls(); awake();
 }
 async function play() {   // 소리가 있는 자동 재생이 막히면 음소거로 틀고 버튼을 보인다
   const v = $('video');
@@ -977,10 +1002,26 @@ $('full').onclick = () => {
   try { $('video').webkitEnterFullscreen(); } catch { toast('전체 화면을 열 수 없어요.'); }   // 아이폰
 };
 document.addEventListener('fullscreenchange', () => $('full').textContent = document.fullscreenElement ? '전체 화면 끝내기' : '전체 화면');
+$('hold').onclick = () => { const c = M?.player; if (c) c.state().paused ? c.play() : c.pause(); };
 $('leave').onclick = () => finish('보기를 멈췄어요.', !M?.kept);
 $('yes').onclick = () => answerAsk(true);
 $('no').onclick = () => answerAsk(false);
 $('ask').addEventListener('cancel', e => { e.preventDefault(); answerAsk(false); });
+
+/* 받는 화면 앱이 부르는 함수 (android/src/MainActivity.java) */
+window.screenApp = {
+  back() {   // 뒤로 버튼. 끝낼 것이 있었으면 true
+    if (M?.dir !== 'in') return false;
+    if (M.ok) finish('보기를 멈췄어요.', !M.kept); else answerAsk(false);
+    return true;
+  },
+  hide() { M?.player?.pause(); },   // 앱이 화면에서 사라졌다
+};
+function drawIdle(list, stuck) {
+  $('idle-title').textContent = list.length ? `${list[0].name}${list.length > 1 ? ` 외 ${list.length - 1}대` : ''} 연결됨` : stuck ? $('empty-title').textContent : '보낼 기기에서 이 화면을 찾아 주세요';
+  $('idle-text').textContent = list.length ? `그 기기에서 "${myName}"을 누르고 영상을 보내면 여기에 나와요.` : stuck ? $('empty-text').textContent : `카메라로 QR 코드를 찍거나 ${location.host}${location.pathname} 를 여세요.`;
+  $('qr').hidden = list.length > 0;
+}
 
 /* 영상 채우기
    휴대폰 화면은 세로라서 그 안의 가로 영상이 작게 보인다. 받은 화면을 작게 줄여 살펴보고
@@ -1138,6 +1179,7 @@ function showPeers() {
   $('empty').hidden = list.length > 0; $('peer-hint').hidden = !list.length;
   $('empty-title').textContent = stuck ? '기기를 찾았지만 직접 연결하지 못했어요.' : '아직 다른 기기가 없어요.';
   $('empty-text').textContent = stuck ? '두 기기가 같은 와이파이인지 확인하고, VPN과 게스트 와이파이를 끈 뒤 새로고침해 보세요.' : '다른 기기에서 이 페이지를 열면 몇 초 안에 여기에 나타납니다.';
+  if (app) drawIdle(list, stuck);
   for (const [id, n] of nodes) if (!list.some(p => p.id === id)) { n.li.remove(); nodes.delete(id); }
   for (const p of list) {
     let n = nodes.get(p.id);
@@ -1163,6 +1205,7 @@ $('name').onchange = () => {
   myName = clip($('name').value, 24) || myName;
   $('name').value = myName; store.set('localStorage', 'share-name', myName);
   for (const p of peers.values()) tell(p, { t: 'name', name: myName, can: canSend, v: VERSION, dev: deviceId });
+  showPeers();
 };
 $('name').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); };
 
@@ -1186,6 +1229,8 @@ async function findRoom() { const ip = await publicIp(); if (ip && ip !== myIp) 
 async function start() {
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);   // 새 버전을 받으려고 붙인 ?숫자는 보이지 않게 한다
   showSupport();
+  $('get-app').hidden = app || !/Android/.test(ua);
+  if (app) { $('idle').hidden = false; $('name').setAttribute('aria-label', '이 화면의 이름'); $('idle').append($('qr'), $('name')); showPeers(); }
   drawRemote(); showForget(); takeShared(); readyStreamer();
   $('howto').hidden = !(iPad || /iPhone/.test(ua));
   $('howto-url').textContent = `${location.origin}${location.pathname}#play=`;
