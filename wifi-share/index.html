@@ -40,12 +40,7 @@ h2{font-size:1.125rem;letter-spacing:-.01em}
 .peer.over{background:var(--mark);color:var(--on-mark)}
 .send-app{width:100%;min-height:44px;margin-top:6px;border:1px solid var(--line);border-radius:10px;background:transparent;font-size:.9rem;font-weight:700}
 @media(hover:hover){.peer:hover{background:var(--mark);color:var(--on-mark)}}
-.near{background:var(--panel);border-radius:14px;padding:18px;display:grid;gap:14px}
-.near .btn{width:100%}
-.near :is(.files,.hint):empty{display:none}
-.near details{font-size:.925rem;color:var(--soft)}
-.near summary{padding:10px 0;font-weight:700;cursor:pointer}
-.near details p+p{margin-top:8px}
+.again{margin-top:14px;width:100%}
 .empty{margin-top:14px;padding:26px 20px;border:2px dashed var(--line);border-radius:14px}
 .empty p+p{color:var(--soft);font-size:.925rem;margin-top:4px}
 .join{background:var(--panel);border-radius:14px;padding:18px;display:grid;gap:12px}
@@ -88,32 +83,16 @@ dialog .files{margin:14px 0 18px}
   </div>
   <div class="layout">
     <div class="stack">
-      <section class="near" id="near" aria-labelledby="h-near" hidden>
-        <div>
-          <h2 id="h-near">주변 기기로 보내기</h2>
-          <p class="hint">와이파이 연결 없이 보내요. 받는 기기에서 이 페이지를 열지 않아도 돼요.</p>
-        </div>
-        <ul class="files" id="near-files"></ul>
-        <button class="btn go" id="near-go" type="button">보낼 파일 고르기</button>
-        <button class="btn" id="near-again" type="button" hidden>다른 파일 고르기</button>
-        <p class="hint" id="near-hint" role="status"></p>
-        <details>
-          <summary>받을 기기가 목록에 안 나올 때</summary>
-          <p>두 기기 모두 와이파이(연결은 안 해도 됨)와 블루투스를 켜고 가까이 두세요.</p>
-          <p><b>아이폰·아이패드·Mac:</b> AirDrop 수신을 ‘모든 사람(10분 동안)’으로 바꾸고 화면을 켜 두세요.</p>
-          <p><b>안드로이드:</b> 설정에서 Quick Share를 찾아 ‘모든 사람(10분 동안)’으로 바꾸세요. 아이폰과는 일부 최신 기종만 주고받을 수 있어요.</p>
-          <p><b>안드로이드 TV:</b> 이 목록에는 나오지 않아요. TV에서 반복 재생 앱을 켜고 아래 ‘연결된 기기’에서 보내세요.</p>
-        </details>
-      </section>
       <section aria-labelledby="h-peers">
-        <h2 id="h-peers">연결된 기기</h2>
+        <h2 id="h-peers">보낼 기기</h2>
         <p class="hint" id="peer-hint" hidden>보낼 기기를 누르고 파일을 고르세요. PC에서는 파일을 끌어다 놓아도 돼요.</p>
         <ul id="peers"></ul>
-        <div class="empty" id="empty"><p><b id="empty-title">아직 다른 기기가 없어요.</b></p><p id="empty-text">TV에서 반복 재생 앱을 켜거나 다른 기기에서 이 페이지를 열면 여기에 나타나요.</p></div>
+        <div class="empty" id="empty"><p><b id="empty-title">기기를 찾고 있어요…</b></p><p id="empty-text"></p></div>
+        <button class="btn again" id="again" type="button">주변 기기 다시 찾기</button>
       </section>
       <section id="app-section" aria-labelledby="h-app" hidden>
         <h2 id="h-app">영상 반복 재생 앱</h2>
-        <p class="hint" style="margin-bottom:12px">받은 영상을 이 기기에 저장해 두고 화면보호기처럼 계속 재생해요.</p>
+        <p class="hint" style="margin-bottom:12px">받은 영상을 이 기기에 저장해 두고 화면보호기처럼 계속 재생해요. 앱을 닫아도 휴대폰에서 보낸 영상을 받아요.</p>
         <a class="btn go" href="../loop/loop.apk" download>앱 내려받기</a>
       </section>
       <section id="log-section" aria-labelledby="h-log" hidden>
@@ -123,8 +102,10 @@ dialog .files{margin:14px 0 18px}
     </div>
     <aside class="join" id="join" hidden>
       <h2>다른 기기 연결</h2>
+      <p class="hint"><b>TV:</b> 반복 재생 앱에 나온 QR을 이 휴대폰 카메라로 한 번 찍으세요. 그다음부터는 와이파이가 달라도, TV에서 앱을 닫아도 위 목록에 나와요.</p>
+      <p class="hint"><b>휴대폰·PC:</b> 그 기기로 아래 QR을 찍으세요.</p>
       <div id="qr"></div>
-      <p class="hint">카메라로 찍으면 와이파이가 달라도 연결할 수 있어요. 같은 와이파이에서는 주소만 입력해도 돼요. 파일은 기기끼리 직접 오갑니다.</p>
+      <p class="hint">같은 와이파이에서는 주소만 입력해도 돼요. 파일은 기기끼리 직접 오갑니다.</p>
       <p class="url" id="url"></p>
     </aside>
     <aside class="join" id="local" hidden>
@@ -134,7 +115,6 @@ dialog .files{margin:14px 0 18px}
   </div>
 </main>
 <input type="file" id="picker" multiple hidden>
-<input type="file" id="near-picker" multiple hidden>
 <dialog id="ask" aria-labelledby="ask-title">
   <h2 id="ask-title"></h2>
   <ul class="files" id="ask-files"></ul>
@@ -151,9 +131,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 <script>
 'use strict';
 /* 서버 없이 동작하는 구조
-   0) '주변 기기로 보내기'는 이 구조와 상관없이 폰의 공유 창(AirDrop, Quick Share)에 파일을 넘긴다.
    1) 공인 IP를 알아내 같은 공유기를 쓰는 기기끼리 같은 "만남 장소"를 정한다.
-      QR로 들어왔거나 전에 파일을 받아 준 TV 앱은 IP 대신 코드로 만나므로 네트워크가 달라도 된다.
+      QR로 들어왔거나 전에 연결한 TV 앱은 IP 대신 코드로 만나므로 네트워크가 달라도 된다.
    2) 공개 MQTT 중계소로는 연결 정보(암호화)만 교환한다.
    3) 이후 파일은 WebRTC로 기기끼리 직접 오간다. 중계 서버(TURN)는 쓰지 않는다. */
 const BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://test.mosquitto.org:8081/mqtt'];
@@ -196,7 +175,8 @@ const isCode = s => typeof s === 'string' && /^[0-9a-f]{20}$/.test(s);
 // TV 앱의 코드는 바뀌지 않는다. 파일을 받아 준 폰에 알려 주면 그 폰은 다음에 다른 네트워크에서도 TV를 찾는다
 let homeCode = null;
 if (app) { homeCode = store.get('localStorage', 'share-home'); if (!isCode(homeCode)) homeCode = rand(10); store.set('localStorage', 'share-home', homeCode); }
-const about = () => ({ t: 'name', name: myName, dev: deviceId, loop: !!app, getApp: !app && /Android/.test(ua) });
+const appVersion = /WifiLoopApp\/([\d.]+)/.exec(ua)?.[1];   // 1.1부터 앱을 닫아도 받는다
+const about = () => ({ t: 'name', name: myName, dev: deviceId, loop: !!app, ver: app ? appVersion : undefined, getApp: !app && /Android/.test(ua) });
 
 /* ---------- 중계소 (연결 정보 교환용 최소 MQTT 클라이언트) ---------- */
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -248,7 +228,7 @@ async function joinRoom(secret) {
   const topic = 'wifi-file-share/1/' + hex(await h('topic')).slice(0, 40);
   if (rooms.some(r => r.topic === topic)) return;
   const key = await crypto.subtle.importKey('raw', await h('key'), 'AES-GCM', false, ['encrypt', 'decrypt']);
-  const r = { topic, key, wide: secret.startsWith('code:') };   // wide: 서로 다른 네트워크에 있어도 되는 만남 장소
+  const r = { topic, key, secret, wide: secret.startsWith('code:') };   // wide: 서로 다른 네트워크에 있어도 되는 만남 장소
   rooms.push(r);
   brokers.forEach(b => b.subscribe(r));
   hello();
@@ -268,7 +248,7 @@ async function receive(topic, data) {
   let m;
   try { m = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(0, 12) }, room.key, data.slice(12)))); } catch { return; }
   if (!m || typeof m.from !== 'string' || m.from === myId || (m.to && m.to !== myId)) return;
-  if (room.wide && peers.has(m.from)) peers.get(m.from).wide = true;   // 같은 알림이 여러 장소로 와도 놓치지 않는다
+  if (room.wide && peers.has(m.from)) { const p = peers.get(m.from); p.wide = true; metIn(p, room); }   // 같은 알림이 여러 장소로 와도 놓치지 않는다
   if (seen.has(m.mid)) return;
   seen.add(m.mid); if (seen.size > 2000) seen.delete(seen.values().next().value);
   if (m.t === 'hi' || m.t === 'here') {
@@ -295,8 +275,15 @@ const peers = new Map();
 function peerFor(m, room) {
   let p = peers.get(m.from);
   if (!p) { if (peers.size >= 40) return null; peers.set(m.from, p = { id: m.from, tries: 0, seen: Date.now() }); }
-  p.name = clip(m.name, 24) || '이름 없는 기기'; p.kind = m.kind; p.seen = Date.now(); if (room.wide) p.wide = true;
+  p.name = clip(m.name, 24) || '이름 없는 기기'; p.kind = m.kind; p.seen = Date.now(); if (room.wide) { p.wide = true; metIn(p, room); }
   return p;
+}
+// TV의 QR을 찍고 들어왔으면 그 코드를 기억한다. 그 코드의 장소에서 만난 TV가 QR의 주인이다
+let scanned = null;
+function metIn(p, room) { if (room.secret === 'code:' + scanned) p.scanned = true; keepHome(p, scanned); }
+function keepHome(p, code) {
+  if (app || !p.scanned || !p.loop || !p.dev || saved('share-homes')[p.dev] === code) return;
+  saveKey('share-homes', p.dev, code);
 }
 function makePc(p, sid) {
   drop(p);
@@ -356,7 +343,7 @@ const tell = (p, m) => { if (p.ctl?.readyState === 'open') { p.ctl.send(JSON.str
 const jobs = new Map(), asks = [];
 const live = (p, m, dir) => { const j = jobs.get(m.id); return j && j.peer === p && (!dir || j.dir === dir) ? j : null; };
 const handle = {
-  name(p, m) { p.name = clip(m.name, 24) || p.name; p.loop = m.loop === true; p.getApp = m.getApp === true; p.dev = /^[0-9a-f]{16}$/.test(m.dev) ? m.dev : null; showPeers(); },
+  name(p, m) { p.name = clip(m.name, 24) || p.name; p.loop = m.loop === true; p.getApp = m.getApp === true; p.dev = /^[0-9a-f]{16}$/.test(m.dev) ? m.dev : null; p.old = p.loop && !(parseFloat(m.ver) >= 1.1); keepHome(p, scanned); if (p.loop && p.dev) saveKey('share-names', p.dev, p.name); showPeers(); },
   app() { if (/Android/.test(ua) && !app && !$('get-app').open) { $('get-app').showModal(); $('get-yes').focus(); } },
   home(p, m) { if (!app && p.loop && p.dev && isCode(m.code)) { saveKey('share-homes', p.dev, m.code); joinRoom('code:' + m.code); } },
   pair(p, m) { if (p.loop && p.dev && /^[0-9a-f]{32}$/.test(m.key)) saveKey('share-keys', p.dev, m.key); },
@@ -488,8 +475,11 @@ function showPeers() {
   const list = [...peers.values()].filter(p => p.open);
   const stuck = !list.length && [...peers.values()].some(p => p.tries >= 2);
   $('empty').hidden = list.length > 0; $('peer-hint').hidden = !list.length;
-  $('empty-title').textContent = stuck ? '기기를 찾았지만 직접 연결하지 못했어요.' : '아직 다른 기기가 없어요.';
-  $('empty-text').textContent = stuck ? 'VPN과 게스트 와이파이를 끄고 새로고침해 보세요. 그래도 안 되면 두 기기를 같은 와이파이에 연결하세요.' : 'TV에서 반복 재생 앱을 켜거나 다른 기기에서 이 페이지를 열면 여기에 나타나요.';
+  const names = saved('share-names'), waiting = Object.keys(saved('share-homes')).map(d => clip(names[d], 24)).filter(Boolean);
+  $('empty-title').textContent = stuck ? '기기를 찾았지만 직접 연결하지 못했어요.' : waiting.length ? `${waiting.at(-1)} 찾는 중…` : '기기를 찾고 있어요…';
+  $('empty-text').textContent = stuck ? '통신사나 공유기가 직접 연결을 막은 것 같아요. 휴대폰을 TV와 같은 와이파이에 연결하거나, VPN을 끄고 다시 찾아보세요.'
+    : waiting.length ? 'TV가 켜져 있고 인터넷에 연결돼 있는지 확인하세요. 그래도 안 나오면 TV에서 반복 재생 앱을 한 번 여세요.'
+    : 'TV로 보내려면 TV에 반복 재생 앱을 설치해 한 번 열고, 앱에 나온 QR을 카메라로 찍으세요. 같은 와이파이라면 QR 없이도 나와요.';
   for (const [id, n] of nodes) if (!list.some(p => p.id === id)) { n.li.remove(); nodes.delete(id); }
   for (const p of list) {
     let n = nodes.get(p.id);
@@ -501,6 +491,7 @@ function showPeers() {
       const send = el('button', { className: 'send-app', type: 'button', textContent: '영상 반복 재생 앱 보내기', onclick: () => sendApp(p) });
       b.onclick = () => { target = p; $('picker').accept = p.loop ? 'video/*' : ''; $('picker').value = ''; $('picker').click(); };
       const tip = el('p', { className: 'hint', innerHTML: IPHONE_TIP });
+      const old = el('p', { className: 'hint', innerHTML: OLD_TIP });
       b.ondragover = e => { e.preventDefault(); b.classList.add('over'); };
       b.ondragleave = () => b.classList.remove('over');
       b.ondrop = e => {
@@ -508,10 +499,11 @@ function showPeers() {
         if ([...e.dataTransfer.items].some(i => i.webkitGetAsEntry?.()?.isDirectory)) return toast('폴더는 보낼 수 없어요. 압축해서 보내 주세요.');
         offer(p, [...e.dataTransfer.files]);
       };
-      nodes.set(p.id, n = { li: el('li', {}, b, send, tip), name, what, send, tip }); $('peers').append(n.li);
+      nodes.set(p.id, n = { li: el('li', {}, b, send, old, tip), name, what, send, old, tip }); $('peers').append(n.li);
     }
     n.name.textContent = p.name;
     n.what.textContent = p.loop ? '영상 보내기' : '파일 보내기';
+    n.old.hidden = !p.old;
     n.tip.hidden = !p.loop || !iOS;
     n.send.hidden = !p.getApp || !!app;
   }
@@ -521,43 +513,21 @@ const nodes = new Map();
    accept를 바꿔도 소용없고, 사용자가 선택창의 옵션에서 포맷을 '현재'로 고르면 변환을 건너뛰는 것으로 보인다(실기기 확인 전). */
 const iOS = iPad || /iPhone|iPod/.test(ua);
 const IPHONE_TIP = '<b>사진 선택창이 늦게 닫히면:</b> 선택창의 <b>옵션</b>을 눌러 포맷을 <b>현재</b>(Current)로 바꾼 뒤 영상을 고르세요. 아이폰이 영상을 변환하지 않고 원본을 넘겨요.';
+const OLD_TIP = '<b>TV 앱이 이전 버전이에요.</b> TV 브라우저에서 <b class="url">ddasa912.github.io/loop/loop.apk</b>를 내려받아 다시 설치하면 앱을 닫아도 받을 수 있어요.';
 // 기기끼리 넘긴 파일(blob 주소)은 저장하지 못하는 TV 브라우저가 있어, 앱은 받는 기기가 사이트에서 직접 내려받는다
 function sendApp(p) { toast(tell(p, { t: 'app' }) ? `${p.name}에서 ‘내려받기’를 누르세요.` : '상대 기기의 연결이 끊겼어요.'); }
+$('again').onclick = async () => {
+  for (const p of peers.values()) p.tries = 0;
+  for (const b of brokers) if (b.ws?.readyState > 1) { b.wait = 1500; b.open(); }
+  showPeers(); hello(); findRoom();
+  $('again').disabled = true; $('again').textContent = '찾는 중…'; await sleep(4000);
+  $('again').disabled = false; $('again').textContent = '주변 기기 다시 찾기';
+};
 $('get-no').onclick = $('get-yes').onclick = () => $('get-app').close();
 $('app-section').hidden = !!app || !/Android/.test(ua);
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => e.preventDefault());
 $('picker').onchange = e => offer(target, [...e.target.files]);
-
-/* 주변 기기로 보내기: 웹페이지는 주변 기기를 직접 찾을 수 없어(사파리에 Web Bluetooth 없음) 폰의 공유 창에 맡긴다.
-   고르기와 공유는 두 번의 누름으로 나눈다. 공유 창은 누른 직후에만 열 수 있고, 아이폰은 고른 영상을 준비하는 데 오래 걸리기 때문이다. */
-const android = /Android/.test(ua), NEAR_APP = iOS ? 'AirDrop' : android ? 'Quick Share' : '';
-const NEAR_FILES = 10, NEAR_BYTES = 50 * 1024 * 1024;   // 크롬 공유 창의 한도(share_service_impl.h). 사파리에는 없다
-let nearFiles = [];
-const canNear = files => { try { return !!navigator.share && !!navigator.canShare?.({ files }); } catch { return false; } };
-function nearProblem(files) {
-  if (!canNear(files)) return '이 브라우저의 공유 창으로 보낼 수 없는 형식이에요.';
-  if (iOS || !/Chrom/.test(ua)) return '';
-  if (files.length > NEAR_FILES) return `이 브라우저에서는 한 번에 ${NEAR_FILES}개까지 보낼 수 있어요.`;
-  return total(files) > NEAR_BYTES ? '이 브라우저에서는 한 번에 50MB까지 보낼 수 있어요.' : '';
-}
-function showNear(note) {
-  const n = nearFiles.length, problem = n ? nearProblem(nearFiles) : '';
-  $('near-files').replaceChildren(...nearFiles.map(f => fileRow(f)));
-  $('near-go').textContent = !n || problem ? '보낼 파일 고르기' : '주변 기기 찾기';
-  $('near-again').hidden = !n || !!problem;
-  $('near-hint').textContent = note || (problem ? `${problem} ${android ? '갤러리나 파일 앱의 공유 버튼을 쓰거나 ' : ''}아래 ‘연결된 기기’로 보내세요.`
-    : !n ? '' : NEAR_APP ? `열리는 창에서 ${NEAR_APP}${iOS ? '을' : '를'} 누르면 주변 기기가 나와요.` : '열리는 창에서 받을 기기를 고르세요.');
-}
-async function shareNear() {
-  try { await navigator.share({ files: nearFiles }); showNear(); }
-  catch (e) { showNear(e?.name === 'AbortError' ? '' : '공유 창으로 넘기지 못했어요. 다시 누르거나, 파일 수를 줄여 보세요.'); }
-}
-const pickNear = () => { $('near-picker').value = ''; $('near-picker').click(); };
-$('near-go').onclick = () => nearFiles.length && !nearProblem(nearFiles) ? shareNear() : pickNear();
-$('near-again').onclick = pickNear;
-$('near-picker').onchange = e => { if (e.target.files.length) { nearFiles = [...e.target.files]; showNear(); } };
-$('near').hidden = !!app || !canNear([new File(['x'], 'x.txt', { type: 'text/plain' })]);
 
 function fileRow(f, extra) { return el('li', {}, el('span', { textContent: f.name }), extra || el('small', { textContent: size(f.size) })); }
 function nextAsk() {
@@ -661,6 +631,8 @@ async function start() {
   }
   // QR로 들어온 기기는 공인 IP가 달라 보여도(VPN 등) 같은 코드로 만난다
   const given = /^#r=([0-9a-f]{20})$/.exec(location.hash)?.[1];
+  scanned = given || store.get('sessionStorage', 'share-scanned');   // 새로고침해도 이어진다
+  if (given) store.set('sessionStorage', 'share-scanned', given);
   const code = homeCode || given || store.get('sessionStorage', 'share-code') || rand(10);
   store.set('sessionStorage', 'share-code', code);
   if (given) history.replaceState(null, '', location.pathname + location.search);
@@ -679,6 +651,7 @@ async function start() {
   await joinRoom('code:' + code);
   if (!app) for (const c of Object.values(saved('share-homes')).filter(isCode).slice(-8)) await joinRoom('code:' + c);
   brokers.push(...BROKERS.map(u => new Broker(u)));
+  showPeers();
   setTimeout(() => { started = true; showSignal(); }, 8000);
   setInterval(() => brokers.forEach(b => b.ping()), 25000);
   setInterval(() => {

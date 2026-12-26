@@ -1,14 +1,13 @@
 package io.github.ddasa912.loop;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
-import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
@@ -26,7 +25,8 @@ import java.util.regex.Pattern;
 /**
  * 영상을 받는 부분. 사이트의 wifi-share 페이지를 보이지 않게 열어 두면 아이폰의 기기 목록에 이 TV가 나온다.
  * 페이지는 window.LoopApp이 있으면 받은 조각을 파일로 저장하지 않고 이 클래스에 넘긴다.
- * WebView는 다른 화면 뒤에 깔려 있을 뿐 '보이는' 상태여야 한다. 숨기면 페이지가 멈춰 받지 못한다.
+ * WebView를 화면에 한 번도 붙이지 않아야 한다. 크로미엄은 붙인 적 없는 WebView를 보이는 것으로 보고 페이지를 멈추지 않지만
+ * (browser_view_renderer.cc의 IsClientVisible), 붙였다가 앱 화면이 사라지면 멈춰 받지 못한다.
  */
 final class Receiver {
     private static final String HOST = "ddasa912.github.io";
@@ -49,10 +49,12 @@ final class Receiver {
         void progress(String text, boolean going);
 
         void saved(Library.Item item);
+
+        /** 저장한 영상의 길이와 그림이 준비됐다. */
+        void inspected();
     }
 
-    private final Activity activity;
-    private final ViewGroup root;
+    private final Context context;
     private final Library library;
     private final Events events;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -66,9 +68,8 @@ final class Receiver {
     private WebView web;
     private String busy = "";   // 받는 중인 전송. 화면 스레드에서만 쓴다
 
-    Receiver(Activity activity, ViewGroup root, Library library, Events events) {
-        this.activity = activity;
-        this.root = root;
+    Receiver(Context context, Library library, Events events) {
+        this.context = context;
         this.library = library;
         this.events = events;
         open();
@@ -77,7 +78,7 @@ final class Receiver {
     @SuppressLint("SetJavaScriptEnabled")
     private void open() {
         try {
-            web = new WebView(activity);
+            web = new WebView(context);
         } catch (RuntimeException e) {   // 업데이트 중이거나 꺼져 있는 경우
             web = null;
             events.unsupported();
@@ -96,12 +97,9 @@ final class Receiver {
             events.unsupported();
             return;
         }
-        settings.setUserAgentString(agent + " WifiLoopApp/1.0");
-        web.setBackgroundColor(Color.BLACK);
-        web.setFocusable(false);   // 리모컨은 앱 화면만 움직인다
+        settings.setUserAgentString(agent + " WifiLoopApp/1.1");
         web.setWebViewClient(new Client());
         web.addJavascriptInterface(new Bridge(), "LoopApp");
-        root.addView(web, 0, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         load.run();
     }
 
@@ -110,18 +108,9 @@ final class Receiver {
         web.evaluateJavascript("loopApp.answer(" + JSONObject.quote(id) + "," + accept + "," + always + ")", null);
     }
 
-    void resume() {
-        if (web != null) web.onResume();
-    }
-
-    void pause() {
-        if (web != null) web.onPause();
-    }
-
     void close() {
         handler.removeCallbacksAndMessages(null);
         if (web == null) return;
-        root.removeView(web);
         web.destroy();
         web = null;
     }
@@ -137,7 +126,7 @@ final class Receiver {
         @JavascriptInterface
         public void ready(final String name, final String address, int size, String dots) {
             final Bitmap code = draw(size, dots);
-            activity.runOnUiThread(new Runnable() {
+            handler.post(new Runnable() {
                 @Override public void run() { events.ready(name, address, code); }
             });
         }
@@ -149,7 +138,7 @@ final class Receiver {
 
         @JavascriptInterface
         public void ask(final String id, final String text) {
-            activity.runOnUiThread(new Runnable() {
+            handler.post(new Runnable() {
                 @Override public void run() { events.ask(id, text); }
             });
         }
@@ -167,7 +156,7 @@ final class Receiver {
         public boolean save(String job, String name) {
             final Library.Item item = library.save(job, name);
             if (item == null) return false;
-            activity.runOnUiThread(new Runnable() {
+            handler.post(new Runnable() {
                 @Override public void run() { events.saved(item); }
             });
             return true;
@@ -180,7 +169,7 @@ final class Receiver {
 
         @JavascriptInterface
         public void progress(final String job, final String text, final String status) {
-            activity.runOnUiThread(new Runnable() {
+            handler.post(new Runnable() {
                 @Override public void run() {
                     boolean going = "active".equals(status);
                     if (going) busy = job;
@@ -219,14 +208,14 @@ final class Receiver {
             if (request.isForMainFrame()) retry();
         }
 
-        // API 26. 메모리가 부족해 페이지가 꺼지면 앱까지 꺼지지 않고 다시 연다.
+        // API 26부터 불린다. 메모리가 부족해 페이지가 꺼지면 앱까지 꺼지지 않고 다시 연다.
+        @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             library.drop(busy);
             busy = "";
             events.ask("", "");
             events.progress("", false);
             handler.removeCallbacks(load);
-            root.removeView(view);
             view.destroy();
             open();
             return true;

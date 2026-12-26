@@ -2,9 +2,11 @@ package io.github.ddasa912.loop;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.Context;
+import android.content.ActivityNotFoundException;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -14,11 +16,12 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
-import android.net.wifi.WifiManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -29,17 +32,16 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * 받아 둔 영상을 화면보호기처럼 전체 화면으로 계속 돌려 재생하는 TV 앱.
  * 저장한 영상이 있으면 열자마자 재생하고, 확인이나 뒤로 버튼을 누르면 목록이 나온다.
- * 재생과 목록은 인터넷 없이 되고, 영상을 받을 때만 사이트를 쓴다(Receiver).
+ * 재생과 목록은 인터넷 없이 되고, 받기는 이 화면을 닫아도 뒤에서 계속된다(Standby).
  */
 public class MainActivity extends Activity implements Player.Events, Receiver.Events {
     private static final int BACK = 0xff0d1815, PANEL = 0xff16241f, DEEP = 0xff1d5447;
@@ -50,11 +52,8 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
     private final Runnable hideNotice = new Runnable() {
         @Override public void run() { notice.setVisibility(View.GONE); }
     };
-    private final ExecutorService work = Executors.newSingleThreadExecutor();
     private SharedPreferences settings;
     private Library library;
-    private Receiver receiver;
-    private WifiManager.MulticastLock multicast;
 
     private FrameLayout root;
     private Player player;
@@ -74,8 +73,8 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         useCutout();
-        settings = getSharedPreferences("settings", MODE_PRIVATE);
-        library = new Library(this);
+        settings = Standby.settings(this);
+        library = Library.get(this);
 
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
@@ -99,15 +98,21 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
         root.addView(notice, at);
         setContentView(root);
 
-        // 아이폰은 자기 주소를 이름(.local)으로 알려 준다. 그 이름을 찾으려면 멀티캐스트를 받아야 한다.
-        WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-        if (wifi != null) {
-            multicast = wifi.createMulticastLock("loop");
-            multicast.setReferenceCounted(false);
+        // 안드로이드 13부터 이 권한이 없으면 화면을 닫은 동안 받은 것을 짧은 글로도 알리지 못한다.
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 0);
         }
         showList();
-        play(null);
-        receiver = new Receiver(this, root, library, this);
+        play(library.find(getIntent().getStringExtra(Standby.PLAY)));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {   // 뒤에서 받은 영상을 틀러 왔다
+        super.onNewIntent(intent);
+        Library.Item item = library.find(intent.getStringExtra(Standby.PLAY));
+        if (item == null) return;
+        only = null;
+        play(item);
     }
 
     /* ---------- 반복 재생 ---------- */
@@ -211,6 +216,8 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
             side.addView(how);
             side.addView(space(6));
             side.addView(text(address, 12, SOFT));
+            side.addView(space(6));
+            side.addView(text("한 번 찍은 휴대폰에서는 와이파이가 달라도 이 TV가 목록에 나와요.", 13, SOFT));
         }
         side.addView(space(14));
         final List<Library.Item> items = library.all();
@@ -221,6 +228,12 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
         }
         side.addView(toggle("소리", "sound", true, "켜짐", "꺼짐"));
         side.addView(toggle("화면 맞춤", "fill", false, "꽉 채우기", "전체 보기"));
+        side.addView(toggle("앱을 닫아도 받기", "standby", true, "켜짐", "꺼짐"));
+        if (!Standby.canOpen(this)) {
+            side.addView(button("받으면 바로 화면에 띄우기", false, new View.OnClickListener() {
+                @Override public void onClick(View v) { allowOpen(); }
+            }));
+        }
 
         list = column();
         list.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -359,6 +372,15 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
         if (view == null || !view.requestFocus()) panel.requestFocus();
     }
 
+    private void allowOpen() {
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+            Toast.makeText(this, "‘반복 재생’을 찾아 허용으로 바꿔 주세요.", Toast.LENGTH_LONG).show();
+        } catch (ActivityNotFoundException | SecurityException e) {
+            notice("이 TV에는 이 설정이 없어요. 받은 영상은 앱을 열면 재생돼요.", false);
+        }
+    }
+
     private View toggle(final String label, final String key, final boolean normal, final String on, final String off) {
         boolean now = settings.getBoolean(key, normal);
         final TextView view = button(label + ": " + (now ? on : off), false, null);
@@ -410,7 +432,7 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
                 .setNeutralButton("항상 받기", reply(id, true, true))
                 .setNegativeButton("거절", reply(id, false, false))
                 .setOnCancelListener(new DialogInterface.OnCancelListener() {
-                    @Override public void onCancel(DialogInterface d) { receiver.answer(id, false, false); }
+                    @Override public void onCancel(DialogInterface d) { Standby.answer(id, false, false); }
                 }).create();
         asking.setCanceledOnTouchOutside(false);
         asking.show();
@@ -419,7 +441,7 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
 
     private DialogInterface.OnClickListener reply(final String id, final boolean accept, final boolean always) {
         return new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface d, int which) { receiver.answer(id, accept, always); }
+            @Override public void onClick(DialogInterface d, int which) { Standby.answer(id, accept, always); }
         };
     }
 
@@ -430,18 +452,15 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
     }
 
     @Override
-    public void saved(final Library.Item item) {
+    public void saved(Library.Item item) {
         if (library.all().size() == 1) play(item);   // 첫 영상이면 바로 재생을 시작한다
         else if (current != null) setLoop();         // 한 영상만 돌고 있었다면 이제 새 영상으로 넘어가게 한다
         else refresh();
-        work.execute(new Runnable() {
-            @Override public void run() {
-                library.inspect(item);
-                handler.post(new Runnable() {
-                    @Override public void run() { refresh(); }
-                });
-            }
-        });
+    }
+
+    @Override
+    public void inspected() {
+        refresh();
     }
 
     private void notice(String text, boolean stay) {
@@ -502,14 +521,13 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
     @Override
     protected void onStart() {
         super.onStart();
-        if (multicast != null) multicast.acquire();
-        receiver.resume();
+        Standby.attach(this, this);
+        refresh();   // 닫아 둔 사이에 받은 영상과 바뀐 권한을 보여 준다
     }
 
     @Override
     protected void onStop() {
-        receiver.pause();
-        if (multicast != null && multicast.isHeld()) multicast.release();
+        Standby.detach(this, this);
         super.onStop();
     }
 
@@ -517,9 +535,7 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         if (asking != null) asking.dismiss();
-        receiver.close();
         player.stop();
-        work.shutdown();
         super.onDestroy();
     }
 
