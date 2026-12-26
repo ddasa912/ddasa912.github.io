@@ -100,8 +100,9 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
 #remote p{color:var(--soft);font-size:.925rem;margin-top:2px}
 #remote input{width:100%;height:32px;margin:0;accent-color:var(--good)}
 #remote .time{display:flex;justify-content:space-between;color:var(--soft);font-size:.875rem;font-variant-numeric:tabular-nums}
-.keys{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:10px}
-.keys .btn{padding:0 8px}
+.keys{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.keys .go{grid-column:1/-1}
+.keys .btn{padding:0 4px}
 #remote label{display:flex;align-items:center;gap:12px;white-space:nowrap;font-size:.925rem}
 #remote .off :is(input,.keys button){opacity:.45}
 .way.last{border-top:1px solid var(--line);padding-top:18px}
@@ -136,13 +137,15 @@ dialog p{color:var(--soft);font-size:.925rem;margin:6px 0 18px}
         <button class="btn go" id="send-stop" type="button">그만 보내기</button>
       </section>
       <section id="remote" aria-labelledby="remote-title" hidden>
-        <div><h2 id="remote-title"></h2><p id="remote-text" role="status"></p><p id="remote-lag"></p></div>
+        <div><h2 id="remote-title"></h2><p id="remote-text" role="status"></p><p id="remote-lock"></p><p id="remote-lag"></p></div>
         <div id="remote-body">
           <input id="seek" type="range" min="0" max="1000" value="0" aria-label="재생 위치">
           <div class="time"><span id="now"></span><span id="length"></span></div>
           <div class="keys" style="margin:10px 0">
-            <button class="btn" id="back" type="button" aria-label="10초 뒤로">−10초</button>
             <button class="btn go" id="toggle" type="button">일시정지</button>
+            <button class="btn" id="back" type="button" aria-label="10초 뒤로">−10초</button>
+            <button class="btn" id="back3" type="button" aria-label="3초 뒤로">−3초</button>
+            <button class="btn" id="ahead3" type="button" aria-label="3초 앞으로">+3초</button>
             <button class="btn" id="ahead" type="button" aria-label="10초 앞으로">+10초</button>
           </div>
           <label>소리 <input id="volume" type="range" min="0" max="100" value="100"></label>
@@ -326,10 +329,10 @@ class Broker {
   subscribe(r) { if (this.ready) this.ws.send(packet(0x82, [0, 1], str(r.topic), [0])); }
   publish(topic, data) { if (this.ready && this.ws?.readyState === 1) this.ws.send(packet(0x30, str(topic), data)); }
   // 기기가 잠들었다 깨면 연결된 것처럼 보여도 죽어 있을 수 있다. 답이 없으면 새로 연결한다.
-  ping() {
+  ping(wait = 6000) {
     if (!this.ready || this.ws?.readyState !== 1 || this.pong) return;
     this.ws.send(new Uint8Array([0xc0, 0]));
-    this.pong = setTimeout(() => this.open(), 6000);
+    this.pong = setTimeout(() => this.open(), wait);
   }
 }
 const rooms = [], brokers = [], seen = new Set();
@@ -360,7 +363,8 @@ async function receive(topic, data) {
   if (!m || typeof m.from !== 'string' || m.from === myId || (m.to && m.to !== myId) || seen.has(m.mid)) return;
   seen.add(m.mid); if (seen.size > 2000) seen.delete(seen.values().next().value);
   if (m.t === 'hi' || m.t === 'here') {
-    const p = peerFor(m);
+    let p = peerFor(m);
+    if (p?.open && Object.hasOwn(m.gone || {}, myId) && m.gone[myId] === p.sid) { lost(p, p.pc); p = peerFor(m); }   // 상대는 이미 끊긴 것을 안다. 확인하느라 기다리지 않는다
     if (!p) return;
     if (p.open) return check(p);
     if (m.t === 'hi') signal({ t: 'here', to: m.from }, room);
@@ -372,9 +376,10 @@ async function receive(topic, data) {
   }
 }
 let helloAt = 0, helloTimer;
-function hello() {   // 짧은 시간에 여러 번 불려도 한 번만 알린다
+const gone = {};   // 이쪽에서 끊긴 연결 { 상대 id: sid }. 상대가 아직 모를 수 있어 알려 준다
+function hello(now) {   // 짧은 시간에 여러 번 불려도 한 번만 알린다
   clearTimeout(helloTimer);
-  helloTimer = setTimeout(() => { helloAt = Date.now(); signal({ t: 'hi' }); }, Math.max(150, 1000 - (Date.now() - helloAt)));
+  helloTimer = setTimeout(() => { helloAt = Date.now(); signal({ t: 'hi', gone }); }, now === true ? 20 : Math.max(150, 1000 - (Date.now() - helloAt)));
 }
 function showSignal() { $('offline').hidden = !started || brokers.some(b => b.ready); }
 let started = false;
@@ -400,30 +405,33 @@ function makePc(p, sid) {
   pc.ondatachannel = e => e.channel.label === 'ctl' ? setCtl(p, pc, e.channel) : e.channel.close();
   return pc;
 }
-const gathered = pc => pc.iceGatheringState === 'complete' ? null : Promise.race([sleep(2500), new Promise(r => pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && r()))]);
+const gathered = (pc, quick) => pc.iceGatheringState === 'complete' ? null : Promise.race([sleep(2500), new Promise(r => pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && r())),
+  new Promise(r => { let t; if (quick) pc.addEventListener('icecandidate', () => { clearTimeout(t); t = setTimeout(r, 250); }); })]);   // quick: 주소가 더 나오지 않으면 끝까지 기다리지 않는다
+const again = p => !p.tries && (Object.hasOwn(gone, p.id) || R?.peerId === p.id);   // 방금까지 이어져 있던 기기는 빨리 다시 잇는다. 실패하면 다음에는 천천히 한다
 async function dial(p, room) {
   if (p.busy || p.open || (p.tries >= 4 && Date.now() - p.tried < 30000)) return;   // 여러 번 실패하면 가끔만 다시 해 본다
   const pc = makePc(p, rand(6));
   try {
     setCtl(p, pc, pc.createDataChannel('ctl'));
     await pc.setLocalDescription(await pc.createOffer());
-    await gathered(pc);
+    await gathered(pc, again(p));
     if (p.pc === pc) signal({ t: 'offer', to: p.id, sid: p.sid, sdp: pc.localDescription.sdp }, room);
   } catch { if (p.pc === pc) drop(p); }
 }
 async function pickUp(p, m, room) {
-  if (p.open || p.sid === m.sid || myId > m.from) return;
+  if (p.sid === m.sid || myId > m.from) return;
+  if (p.open) { lost(p, p.pc); p = peerFor(m); }   // 새로 연결하자는 것은 상대 쪽에서 예전 연결이 끊겼다는 뜻이다
   const pc = makePc(p, m.sid);
   try {
     await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
     await pc.setLocalDescription(await pc.createAnswer());
-    await gathered(pc);
+    await gathered(pc, again(p));
     if (p.pc === pc) signal({ t: 'answer', to: p.id, sid: m.sid, sdp: pc.localDescription.sdp }, room);
   } catch { if (p.pc === pc) drop(p); }
 }
 function setCtl(p, pc, ch) {
   p.ctl = ch;
-  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, { t: 'name', name: myName, can: canSend, v: VERSION, dev: deviceId }); if (R?.peerId === p.id) tell(p, { t: 'resume', id: R.id }); rejoin(p); showPeers(); };
+  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; delete gone[p.id]; tell(p, { t: 'name', name: myName, can: canSend, v: VERSION, dev: deviceId }); if (R?.peerId === p.id) tell(p, { t: 'resume', id: R.id }); rejoin(p); showPeers(); };
   ch.onclose = () => lost(p, pc);
   ch.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m && Object.hasOwn(handle, m.t)) handle[m.t](p, m); };
 }
@@ -433,22 +441,22 @@ function lost(p, pc) {
   const was = p.open;
   drop(p);
   if (was) {
-    peers.delete(p.id);
+    peers.delete(p.id); gone[p.id] = p.sid;
     waitPeer(p);   // 보내던 것은 끝내지 않고 다시 연결되기를 기다린다
-    hello();
+    hello(true);
   } else { p.tries++; p.tried = Date.now(); }
   showPeers();
 }
 // 휴대폰이 꺼지거나 잠들면 연결이 끊긴 것을 늦게 안다. 답이 없으면 바로 새로 연결한다.
-function check(p) {
+function check(p, wait = 2500) {
   if (!p.open || !(p.v >= 2) || p.checking) return;
   const pc = p.pc, at = Date.now();
   tell(p, { t: 'ping' });
   p.checking = setTimeout(() => {
     p.checking = 0;
     // 화면 선택 창 등으로 이 페이지가 멈춰 있었다면 답을 못 읽은 것뿐이니 다시 물어본다
-    if (Date.now() - at > 4000) check(p); else lost(p, pc);
-  }, 2500);
+    if (Date.now() - at > 4000) check(p, wait); else lost(p, pc);
+  }, wait);
 }
 const tell = (p, m) => { if (p.ctl?.readyState === 'open') { p.ctl.send(JSON.stringify(m)); return true; } return false; };
 
@@ -461,7 +469,7 @@ const handle = {
   name(p, m) { p.name = clip(m.name, 24) || p.name; p.can = m.can !== false; p.v = m.v; p.known = true; if (/^[0-9a-f]{16}$/.test(m.dev)) p.dev = m.dev; showPeers(); },
   pair(p, m) { if (M?.dir === 'out' && M.peerId === p.id && p.dev && /^[0-9a-f]{32}$/.test(m.key)) saveKey('mirror-keys', p.dev, m.key); },
   ping(p) { tell(p, { t: 'pong' }); },
-  pong(p) { clearTimeout(p.checking); p.checking = 0; },
+  pong(p) { clearTimeout(p.checking); p.checking = 0; if (later && R?.peerId === p.id) tell(p, { t: 'resume', id: R.id }); },
   resume(p, m) {   // 다시 켜진 휴대폰에 리모컨을 돌려준다
     if (!M?.kept || M.id !== m.id) return tell(p, { t: 'over', id: m.id });
     M.peer = p; report();
@@ -476,7 +484,7 @@ const handle = {
     else if (m.do === 'seek' && n >= 0 && n < 1e6) c.seek(n); else if (m.do === 'volume' && n >= 0 && n <= 100) c.volume(n);
     setTimeout(report, 200);
   },
-  now(p, m) { if (R?.id === m.id && R.peerId === p.id) { R.on = m; R.who = p.name; drawRemote(); } },
+  now(p, m) { if (R?.id === m.id && R.peerId === p.id) { R.on = m; R.got = Date.now(); R.who = p.name; catchUp(p); drawRemote(); } },
   over(p, m) { if (R?.id === m.id && R.peerId === p.id) { setRemote(null); if (outdated(p)) toast(`${p.name}이(가) 이전 버전이에요. 그 기기에서 페이지를 새로고침한 뒤 다시 보내 주세요.`); else if (m.why) toast(clip(m.why, 120)); } },
   ask(p, m) {
     if (typeof m.id !== 'string') return;
@@ -534,6 +542,7 @@ async function mirrorTo(id) {
 function request(s, peerId, extra) {
   const p = peers.get(peerId);   // 고르는 사이에 다시 연결됐을 수 있어 이제 찾는다
   s.peerId = peerId; s.who = p?.name || s.who; s.extra = extra;
+  hum();
   s.timer = setTimeout(() => { if (M === s) finish(s.peer?.open ? '상대가 응답하지 않았어요.' : '상대 기기에 다시 연결하지 못했어요. (P)', true); }, 60000);
   if (p?.open) rejoin(p); else { drawSending(); hello(); }
 }
@@ -627,6 +636,7 @@ $('menu-close').onclick = () => $('menu').close();
 $('pick-screen').onclick = () => { $('menu').close(); mirrorTo(menuFor); };
 $('paste').hidden = !navigator.clipboard?.readText;
 $('paste').onclick = async () => {
+  hum(true);
   let text = '';
   try { text = (await navigator.clipboard.readText()).trim(); } catch {}
   if (!$('menu').open) return;
@@ -642,7 +652,7 @@ function playTyped() {
   sendLink(text, menuFor);
 }
 $('link').oninput = () => $('link').setCustomValidity('');
-$('pick-file').onclick = () => { $('menu').close(); $('file').value = ''; $('file').click(); };
+$('pick-file').onclick = () => { hum(true); $('menu').close(); $('file').value = ''; $('file').click(); };
 $('file').onchange = e => {
   const f = e.target.files[0];
   if (!f || M) return;
@@ -939,7 +949,7 @@ try { const o = JSON.parse(store.get('sessionStorage', 'mirror-remote')); if (o?
 function setRemote(o) {
   R = o;
   store.set('sessionStorage', 'mirror-remote', JSON.stringify(o));
-  drawRemote();
+  drawRemote(); hum();
 }
 const clock = n => { n = Math.floor(n); const h = Math.floor(n / 3600), m = Math.floor(n / 60) % 60, s = String(n % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`; };
 const remotePeer = () => { const p = R && peers.get(R.peerId); return p?.open ? p : null; };
@@ -947,29 +957,109 @@ let holding = '';   // 손으로 끄는 동안에는 상태로 덮어쓰지 않�
 function drawRemote() {
   $('remote').hidden = !R;
   if (!R) return;
-  const on = R.on, ready = !!remotePeer() && !!on?.ready;
+  const on = R.on, ready = !!on?.ready;   // 다시 연결하는 동안에도 누를 수 있고, 연결되면 바로 보낸다
   $('remote-title').textContent = clip(on?.title, 120) || R.title;
-  $('remote-text').textContent = !remotePeer() ? `${R.who}에 다시 연결하는 중… 영상은 그대로 재생돼요.` : on?.blocked ? `YouTube에서만 나오는 영상이에요. ${R.who}에서 “YouTube에서 열기”를 눌러 주세요.` : `${R.who}에서 ${on?.paused ? '멈춰 있어요' : '재생 중'}`;
+  $('remote-text').textContent = !remotePeer() ? later ? `${R.who}에 연결되는 대로 바로 적용할게요…` : `${R.who}에 다시 연결하는 중… 버튼은 지금 눌러도 돼요.` : on?.blocked ? `YouTube에서만 나오는 영상이에요. ${R.who}에서 “YouTube에서 열기”를 눌러 주세요.` : `${R.who}에서 ${on?.paused ? '멈춰 있어요' : '재생 중'}`;
   $('remote-lag').textContent = ready && on.lag ? `재생 진단: ${clip(on.lag, 200)}` : '';
   $('remote-body').className = ready ? '' : 'off';
-  for (const id of ['seek', 'back', 'toggle', 'ahead', 'volume']) $(id).disabled = !ready;
+  for (const id of ['seek', 'back', 'back3', 'toggle', 'ahead3', 'ahead', 'volume']) $(id).disabled = !ready;
   $('toggle').textContent = on?.paused ? '재생' : '일시정지';
   const len = on?.len || 0;
   if (!len) $('seek').disabled = true;
+  if (!remotePeer()) $('volume').disabled = true;
   if (holding !== 'seek') { $('seek').value = len ? on.at / len * 1000 : 0; $('now').textContent = clock(on?.at || 0); }
   $('length').textContent = len ? clock(len) : '';
   if (holding !== 'volume') $('volume').value = on?.volume ?? 100;
   $('remote-stop').textContent = remotePeer() ? '재생 끝내기' : '리모컨 닫기';
+  $('remote-lock').textContent = app || !('mediaSession' in navigator) ? '' : !quiet || quiet.paused ? '이 페이지를 한 번 누르면 화면을 꺼도 조작할 수 있어요.' : '화면을 꺼도 잠금 화면의 재생 버튼으로 조작할 수 있어요.';
+  drawLock();
 }
 function cmd(what, n) { const p = remotePeer(); if (p) tell(p, { t: 'cmd', id: R.id, do: what, n }); }
-$('toggle').onclick = () => cmd(R?.on?.paused ? 'play' : 'pause');
-$('back').onclick = () => cmd('seek', Math.max(0, (R?.on?.at || 0) - 10));
-$('ahead').onclick = () => cmd('seek', Math.min(R?.on?.len || 1e5, (R?.on?.at || 0) + 10));
+/* 화면을 껐다 켜면 연결이 살아 있는지 확인하거나 다시 잇는 동안이 있다. 그동안 누른 것은 모아 두었다가
+   상대의 지금 상태를 받는 즉시 적용한다. 너무 오래 걸렸으면 갑자기 움직이지 않게 버린다. */
+let later = null;   // { id, when, paused?, at?, skip? }
+const sure = () => { const p = remotePeer(); return !!p && !p.checking; };
+function wait(o) { later = { ...later, ...o, id: R.id, when: Date.now() }; if (!remotePeer()) hello(); }
+function catchUp(p) {
+  if (!later || p.checking || !R.on.ready) return;
+  const l = later; later = aim = null;
+  if (l.id !== R.id || Date.now() - l.when > 15000) return;
+  if ('paused' in l && l.paused !== R.on.paused) toggle();
+  if (l.at !== undefined) goTo(Math.max(0, l.at + (l.skip || 0))); else if (l.skip) skip(l.skip);
+}
+function toggle() {
+  if (!R?.on?.ready) return;
+  const paused = !R.on.paused;
+  if (sure()) cmd(paused ? 'pause' : 'play'); else wait({ paused });
+  R.on.paused = paused; drawRemote();
+}
+let aim = null;   // 방금 옮긴 위치. 재생 상태는 1초에 한 번 와서, 연달아 누르면 여기서부터 더한다
+function goTo(at) { if (!sure()) return wait({ at, skip: 0 }); aim = { at, id: R.id, when: Date.now() }; cmd('seek', at); }
+function skip(n) {
+  if (!R?.on?.ready) return;
+  if (!sure()) { wait({ skip: (later?.skip || 0) + n }); return drawRemote(); }
+  const fresh = aim?.id === R.id && Date.now() - aim.when < 1500, from = fresh ? aim.when : R.got;
+  const at = (fresh ? aim.at : R.on.at) + (R.on.paused ? 0 : Math.min(2, (Date.now() - from) / 1000));
+  goTo(Math.max(0, Math.min(R.on.len || 1e5, at + n)));
+}
+$('toggle').onclick = toggle;
+$('back').onclick = () => skip(-10);
+$('back3').onclick = () => skip(-3);
+$('ahead3').onclick = () => skip(3);
+$('ahead').onclick = () => skip(10);
 $('seek').oninput = () => { holding = 'seek'; $('now').textContent = clock($('seek').value / 1000 * (R?.on?.len || 0)); };
-$('seek').onchange = () => { cmd('seek', $('seek').value / 1000 * (R?.on?.len || 0)); setTimeout(() => holding = '', 600); };
+$('seek').onchange = () => { if (R) goTo($('seek').value / 1000 * (R.on?.len || 0)); setTimeout(() => holding = '', 600); };
 $('volume').oninput = () => { holding = 'volume'; cmd('volume', +$('volume').value); };
 $('volume').onchange = () => setTimeout(() => holding = '', 600);
 $('remote-stop').onclick = () => { cmd('stop'); setRemote(null); };
+
+/* 화면이 꺼져도 리모컨 쓰기
+   휴대폰은 화면이 꺼지면 페이지를 멈추지만 소리를 재생하는 페이지는 멈추지 않는다. 그래서 리모컨을 쓰는 동안
+   소리 없는 오디오를 틀어 연결을 지키고, 잠금 화면의 재생 버튼(Media Session)을 상대 기기로 보낸다.
+   음소거한 소리나 1초도 안 되는 소리는 아이폰의 잠금 화면에 나오지 않아서, 음소거하지 않은 무음 1분을 반복한다. */
+const wantHum = () => !app && M?.dir !== 'in' && (!!R || (M?.dir === 'out' && M.what !== 'screen'));
+let quiet = null;
+function silence() {
+  const rate = 8000, n = rate * 60, b = new Uint8Array(44 + n).fill(128), v = new DataView(b.buffer);   // 8비트 WAV에서는 128이 무음이다
+  b.set(enc.encode('RIFF'), 0); v.setUint32(4, 36 + n, true); b.set(enc.encode('WAVEfmt '), 8);
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+  b.set(enc.encode('data'), 36); v.setUint32(40, n, true);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+}
+function hum(tapped) {   // 필요하면 틀고 아니면 끈다. 처음에는 손으로 누른 순간(tapped)에 불러야 브라우저가 허용한다
+  if (app || !('mediaSession' in navigator)) return;
+  const on = wantHum();
+  if (!on && !tapped) { if (quiet && !quiet.paused) quiet.pause(); return drawLock(); }
+  if (!quiet) { quiet = el('audio', { src: silence(), loop: true }); quiet.onplay = quiet.onpause = drawRemote; }
+  if (on) try { navigator.audioSession.type = 'playback'; } catch {}   // 무음 스위치가 켜져 있어도 멈추지 않게 (아이폰)
+  if (quiet.paused) quiet.play().then(() => { if (!wantHum()) quiet.pause(); drawLock(); }, () => {});
+  drawLock();
+}
+const lockKeys = {   // 아이폰의 건너뛰기 버튼에는 늘 10이나 15가 적혀 나와서, 숫자가 없는 이전/다음 버튼을 3초 이동으로 쓴다
+  play: toggle, pause: toggle,   // 멈춰 있어도 무음은 계속 나와 아이폰에는 일시정지 모양으로 보인다. 그래서 둘 다 상대의 상태를 뒤집는다
+  previoustrack: () => skip(-3), nexttrack: () => skip(3),
+  seekto: d => { if (R?.on?.ready && d.seekTime >= 0) goTo(d.seekTime); },
+};
+let locked = false, lockText = '';
+function drawLock() {
+  const ms = navigator.mediaSession, on = !!R && !!quiet && !quiet.paused;
+  if (!ms || (!on && !locked)) return;
+  if (on !== locked) {
+    locked = on; lockText = '';
+    for (const [k, f] of Object.entries(lockKeys)) try { ms.setActionHandler(k, on ? f : null); } catch {}
+    if (!on) {
+      ms.metadata = null; ms.playbackState = 'none';
+      try { ms.setPositionState(); } catch {}
+      try { navigator.audioSession.type = 'auto'; } catch {}
+      return;
+    }
+  }
+  const s = R.on, title = clip(s?.title, 120) || R.title || '영상', artist = `${R.who}${!remotePeer() ? ' · 다시 연결하는 중' : s?.paused ? ' · 멈춤' : ''}`;
+  if (lockText !== title + '\n' + artist) { lockText = title + '\n' + artist; ms.metadata = new MediaMetadata({ title, artist }); }
+  ms.playbackState = s?.paused ? 'paused' : 'playing';
+  try { ms.setPositionState(s?.len ? { duration: s.len, position: Math.min(s.len, Math.max(0, s.at || 0)), playbackRate: 1 } : { duration: Infinity, position: 0, playbackRate: 1 }); } catch {}
+}
+document.addEventListener('click', () => { if (wantHum() && (!quiet || quiet.paused)) hum(true); });
 function mirrorPc(s) {
   const pc = s.pc = new RTCPeerConnection({ iceServers: [] });
   clearTimeout(s.timer);
@@ -1056,7 +1146,7 @@ function finish(msg, notify) {
   $('video').srcObject = null; $('video').muted = true;
   $('stage').hidden = true; $('sending').hidden = true; resetView();
   $('player').replaceChildren(); if (s.url) URL.revokeObjectURL(s.url);
-  showPeers(); awake();
+  showPeers(); awake(); hum();
   if (msg) toast(msg);
 }
 
@@ -1075,7 +1165,7 @@ function answerAsk(accept, known) {
   if (s.what !== 'link') s.timer = setTimeout(() => { if (M === s && !s.pc) finish('화면을 연결하지 못했어요. (N)', true); }, 45000);
   tell(s.peer, { t: 'yes', id: s.id, pull: s.pull });
   if (s.what === 'link') playLink(s);
-  drawStage(); app ? $('stage').classList.add('idle') : wakeControls(); awake();
+  hum(); drawStage(); app ? $('stage').classList.add('idle') : wakeControls(); awake();
 }
 async function play() {   // 소리가 있는 자동 재생이 막히면 음소거로 틀고 버튼을 보인다
   const v = $('video');
@@ -1409,16 +1499,19 @@ async function start() {
   setInterval(() => {
     const now = Date.now();
     for (const [id, p] of peers) if (!p.open && !p.busy && now - p.seen > 60000) peers.delete(id);
-    if (document.visibilityState === 'visible') hello();
+    if (document.visibilityState === 'visible' || locked) hello();
     showPeers();
   }, 12000);
   await findRoom();
 }
+let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
-  for (const b of brokers) if (b.ws?.readyState > 1) { b.wait = 1500; b.open(); } else b.ping();
-  for (const p of peers.values()) check(p);
+  if (document.visibilityState !== 'visible') { hiddenAt = Date.now(); if (R) store.set('sessionStorage', 'mirror-remote', JSON.stringify(R)); return; }   // 페이지가 다시 열려도 버튼을 바로 쓸 수 있게 상태를 남긴다
+  const slept = !locked && Date.now() - hiddenAt > 20000;   // 잠들었던 페이지의 중계소 연결은 대개 죽어 있어 확인하지 않고 새로 연다
+  for (const b of brokers) if (slept || b.ws?.readyState > 1) { b.wait = 1500; b.open(); } else b.ping(1500);
+  for (const p of peers.values()) check(p, R?.peerId === p.id && !M ? 1000 : 2500);
   hello(); awake();
+  if (quiet && wantHum()) hum();   // 전화 등으로 멈췄으면 다시 튼다
 });
 /* 켜 둔 채로 두는 화면이 많아서, 새 버전이 올라오면 쉬고 있을 때 스스로 다시 연다 */
 const running = document.currentScript.textContent;
