@@ -54,7 +54,15 @@ final class Library {
     private final Map<String, Incoming> incoming = new HashMap<>();   // 전송 번호별로 받는 중인 파일
     private int next = 1;
 
-    Library(Context context) {
+    private static Library shared;
+
+    /** 화면과 대기 서비스가 하나를 함께 쓴다. */
+    static synchronized Library get(Context context) {
+        if (shared == null) shared = new Library(context.getApplicationContext());
+        return shared;
+    }
+
+    private Library(Context context) {
         folder = new File(context.getFilesDir(), "videos");
         folder.mkdirs();
         index = new AtomicFile(new File(context.getFilesDir(), "list.json"));
@@ -211,6 +219,12 @@ final class Library {
 
     synchronized List<Item> all() {
         return new ArrayList<>(items);
+    }
+
+    /** 번호로 찾는다. 없으면 null. */
+    synchronized Item find(String id) {
+        for (Item item : items) if (item.id.equals(id)) return item;
+        return null;
     }
 
     /** 반복 재생할 영상들 */
