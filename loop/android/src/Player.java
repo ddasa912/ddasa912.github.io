@@ -4,8 +4,10 @@ import android.content.Context;
 import android.graphics.Color;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -18,11 +20,16 @@ import java.io.IOException;
 /** 영상 하나를 화면 전체에 재생한다. 다음에 무엇을 틀지는 MainActivity가 정한다. 화면 스레드에서만 쓴다. */
 final class Player extends FrameLayout implements SurfaceHolder.Callback {
     private static final long CURTAIN_MS = 1500;
+    private static final long SEEK_MS = 3000;   // 이동이 끝났다고 알려 주지 않는 기기도 있다
+    private static final int TAIL_MS = 500;
 
     interface Events {
         void ended();
 
         void failed();
+
+        /** 재생, 멈춤, 위치가 바뀌었다. */
+        void changed();
     }
 
     private final Events events;
@@ -36,6 +43,8 @@ final class Player extends FrameLayout implements SurfaceHolder.Callback {
     private File file;
     private boolean prepared, paused, loop, sound = true, fill, ready;
     private int width, height, resumeAt;
+    private int target;          // 옮겨 가는 중인 위치
+    private long seekingUntil;   // 이때까지는 target을 지금 위치로 본다
 
     Player(Context context, Events events) {
         super(context);
@@ -90,6 +99,33 @@ final class Player extends FrameLayout implements SurfaceHolder.Callback {
         if (!prepared) return;
         if (on) player.pause();
         else player.start();
+        events.changed();
+    }
+
+    /** 지금 위치에서 앞이나 뒤로 옮긴다. 옮기는 중에 또 누르면 옮겨 갈 위치에서 더 간다. */
+    void seekBy(int millis) {
+        if (!prepared) return;
+        int length = player.getDuration();
+        target = Math.max(0, position() + millis);
+        if (length > 0) target = Math.min(target, Math.max(0, length - TAIL_MS));
+        seekingUntil = SystemClock.uptimeMillis() + SEEK_MS;
+        seekTo(target);
+        events.changed();
+    }
+
+    int position() {
+        if (!prepared) return resumeAt;
+        return SystemClock.uptimeMillis() < seekingUntil ? target : player.getCurrentPosition();
+    }
+
+    int length() {
+        return prepared ? Math.max(0, player.getDuration()) : 0;
+    }
+
+    private void seekTo(int millis) {
+        // 그냥 옮기면 앞쪽 키 화면으로 가서, 3초 앞으로 가려다 제자리에 머물 수 있다
+        if (Build.VERSION.SDK_INT >= 26) player.seekTo(millis, MediaPlayer.SEEK_CLOSEST);
+        else player.seekTo(millis);
     }
 
     private void prepare() {
@@ -107,11 +143,19 @@ final class Player extends FrameLayout implements SurfaceHolder.Callback {
             @Override public void onPrepared(MediaPlayer mp) {
                 if (p != player) return;
                 prepared = true;
-                if (resumeAt > 0) p.seekTo(resumeAt);
+                if (resumeAt > 0) seekTo(resumeAt);
                 p.start();
                 if (paused) p.pause();
                 handler.removeCallbacks(open);
                 handler.postDelayed(open, CURTAIN_MS);   // 첫 화면을 알려 주지 않는 기기도 있다
+                events.changed();
+            }
+        });
+        p.setOnSeekCompleteListener(new MediaPlayer.OnSeekCompleteListener() {
+            @Override public void onSeekComplete(MediaPlayer mp) {
+                if (p != player) return;
+                seekingUntil = 0;
+                events.changed();
             }
         });
         p.setOnInfoListener(new MediaPlayer.OnInfoListener() {
@@ -160,6 +204,7 @@ final class Player extends FrameLayout implements SurfaceHolder.Callback {
 
     private void release() {
         prepared = false;
+        seekingUntil = 0;
         if (player != null) player.release();
         player = null;
     }
@@ -193,7 +238,7 @@ final class Player extends FrameLayout implements SurfaceHolder.Callback {
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {   // 앱이 가려졌다. 돌아오면 보던 데서 잇는다
         ready = false;
-        if (prepared) resumeAt = player.getCurrentPosition();
+        if (prepared) resumeAt = position();
         release();
         curtain.setVisibility(VISIBLE);
     }

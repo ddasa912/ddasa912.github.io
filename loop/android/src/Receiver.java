@@ -52,6 +52,9 @@ final class Receiver {
 
         /** 저장한 영상의 길이와 그림이 준비됐다. */
         void inspected();
+
+        /** 휴대폰 리모컨. act는 toggle, seek(seconds만큼), next, prev, play(목록에서 재생 시작). */
+        void control(String act, int seconds);
     }
 
     private final Context context;
@@ -97,7 +100,7 @@ final class Receiver {
             events.unsupported();
             return;
         }
-        settings.setUserAgentString(agent + " WifiLoopApp/1.1");
+        settings.setUserAgentString(agent + " WifiLoopApp/1.2");
         web.setWebViewClient(new Client());
         web.addJavascriptInterface(new Bridge(), "LoopApp");
         load.run();
@@ -106,6 +109,11 @@ final class Receiver {
     void answer(String id, boolean accept, boolean always) {
         if (web == null) return;
         web.evaluateJavascript("loopApp.answer(" + JSONObject.quote(id) + "," + accept + "," + always + ")", null);
+    }
+
+    /** 재생 상태가 바뀌었다고 알린다. 페이지는 Bridge.state()로 읽어 휴대폰에 보낸다. */
+    void changed() {
+        if (web != null) web.evaluateJavascript("window.loopApp && loopApp.changed && loopApp.changed()", null);
     }
 
     void close() {
@@ -160,6 +168,18 @@ final class Receiver {
                 @Override public void run() { events.saved(item); }
             });
             return true;
+        }
+
+        @JavascriptInterface
+        public String state() {
+            return Standby.state(context);
+        }
+
+        @JavascriptInterface
+        public void control(final String act, final int seconds) {
+            handler.post(new Runnable() {
+                @Override public void run() { events.control(act, seconds); }
+            });
         }
 
         @JavascriptInterface
