@@ -40,6 +40,14 @@ h2{font-size:1.125rem;letter-spacing:-.01em}
 .peer.over{background:var(--mark);color:var(--on-mark)}
 .send-app{width:100%;min-height:44px;margin-top:6px;border:1px solid var(--line);border-radius:10px;background:transparent;font-size:.9rem;font-weight:700}
 @media(hover:hover){.peer:hover{background:var(--mark);color:var(--on-mark)}}
+.remote{margin-top:6px;padding:14px;border-radius:14px;background:var(--panel);display:grid;gap:10px}
+.remote p{display:flex;justify-content:space-between;gap:12px;font-size:.9rem;font-variant-numeric:tabular-nums}
+.keys{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.keys button,.skips button{min-height:54px;padding:0;border:0;border-radius:10px;background:var(--deep);color:var(--on-deep);font-weight:700}
+.keys .main{background:var(--mark);color:var(--on-mark)}
+.keys svg{width:24px;height:24px;vertical-align:middle;fill:currentColor}
+.skips{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.skips button{min-height:44px;background:transparent;color:var(--ink);border:1px solid var(--line)}
 .again{margin-top:14px;width:100%}
 .empty{margin-top:14px;padding:26px 20px;border:2px dashed var(--line);border-radius:14px}
 .empty p+p{color:var(--soft);font-size:.925rem;margin-top:4px}
@@ -321,7 +329,7 @@ async function pickUp(p, m, room) {
 }
 function setCtl(p, pc, ch) {
   p.ctl = ch;
-  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, about()); showPeers(); };
+  ch.onopen = () => { if (p.pc !== pc) return; clearTimeout(p.limit); p.open = true; p.busy = false; p.tries = 0; tell(p, about()); if (app?.state) tell(p, playing()); showPeers(); };
   ch.onclose = () => lost(p, pc);
   ch.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } if (m && Object.hasOwn(handle, m.t)) handle[m.t](p, m); };
 }
@@ -343,7 +351,14 @@ const tell = (p, m) => { if (p.ctl?.readyState === 'open') { p.ctl.send(JSON.str
 const jobs = new Map(), asks = [];
 const live = (p, m, dir) => { const j = jobs.get(m.id); return j && j.peer === p && (!dir || j.dir === dir) ? j : null; };
 const handle = {
-  name(p, m) { p.name = clip(m.name, 24) || p.name; p.loop = m.loop === true; p.getApp = m.getApp === true; p.dev = /^[0-9a-f]{16}$/.test(m.dev) ? m.dev : null; p.old = p.loop && !(parseFloat(m.ver) >= 1.1); keepHome(p, scanned); if (p.loop && p.dev) saveKey('share-names', p.dev, p.name); showPeers(); },
+  name(p, m) { p.name = clip(m.name, 24) || p.name; p.loop = m.loop === true; p.getApp = m.getApp === true; p.dev = /^[0-9a-f]{16}$/.test(m.dev) ? m.dev : null; p.old = p.loop && !(parseFloat(m.ver) >= 1.2); keepHome(p, scanned); if (p.loop && p.dev) saveKey('share-names', p.dev, p.name); showPeers(); },
+  playing(p, m) {   // TV의 재생 상태
+    if (!p.loop) return;
+    const n = v => Number.isFinite(v) && v >= 0 ? v : 0;
+    p.play = { open: m.open === true, can: m.can === true, of: n(m.of), on: m.on === true, paused: m.paused === true, n: n(m.n), at: n(m.at), len: n(m.len), got: performance.now() };
+    drawRemote(p);
+  },
+  remote(p, m) { if (app?.control && (m.act === 'seek' ? [3, -3, 10, -10].includes(m.by) : ['toggle', 'next', 'prev', 'play'].includes(m.act))) app.control(m.act, m.by || 0); },
   app() { if (/Android/.test(ua) && !app && !$('get-app').open) { $('get-app').showModal(); $('get-yes').focus(); } },
   home(p, m) { if (!app && p.loop && p.dev && isCode(m.code)) { saveKey('share-homes', p.dev, m.code); joinRoom('code:' + m.code); } },
   pair(p, m) { if (p.loop && p.dev && /^[0-9a-f]{32}$/.test(m.key)) saveKey('share-keys', p.dev, m.key); },
@@ -499,21 +514,62 @@ function showPeers() {
         if ([...e.dataTransfer.items].some(i => i.webkitGetAsEntry?.()?.isDirectory)) return toast('폴더는 보낼 수 없어요. 압축해서 보내 주세요.');
         offer(p, [...e.dataTransfer.files]);
       };
-      nodes.set(p.id, n = { li: el('li', {}, b, send, old, tip), name, what, send, old, tip }); $('peers').append(n.li);
+      const remote = remoteFor(p);
+      nodes.set(p.id, n = { li: el('li', {}, b, remote.box, send, old, tip), name, what, send, old, tip, remote }); $('peers').append(n.li);
     }
     n.name.textContent = p.name;
     n.what.textContent = p.loop ? '영상 보내기' : '파일 보내기';
     n.old.hidden = !p.old;
     n.tip.hidden = !p.loop || !iOS;
     n.send.hidden = !p.getApp || !!app;
+    drawRemote(p);
   }
 }
 const nodes = new Map();
+
+/* 반복 재생 앱의 리모컨 */
+const playing = () => ({ ...JSON.parse(app.state()), t: 'playing' });
+const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>', PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>';
+const clock = ms => { const s = Math.floor(ms / 1000), two = n => String(n).padStart(2, '0'); return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`; };
+function playAt(s) { const at = s.at + (s.paused ? 0 : performance.now() - s.got); return s.len ? at % s.len : at; }
+function press(p, act, by) {
+  if (!tell(p, { t: 'remote', act, by })) return toast('TV와 연결이 끊겼어요. 다시 연결되면 눌러 주세요.');
+  const s = p.play;   // TV의 답을 기다리지 않고 먼저 바꿔 보여 준다
+  if (!s?.on || (act !== 'toggle' && act !== 'seek')) return;
+  s.at = playAt(s); s.got = performance.now();
+  if (act === 'toggle') s.paused = !s.paused;
+  else s.at = Math.max(0, s.len ? Math.min(s.at + by * 1000, s.len - 500) : s.at + by * 1000);
+  drawRemote(p);
+}
+function remoteFor(p) {
+  const key = (text, label, act, by) => { const b = el('button', { type: 'button', textContent: text, onclick: () => press(p, act, by) }); b.setAttribute('aria-label', label); return b; };
+  const r = { state: el('span'), time: el('span'), fill: el('i'), toggle: key('', '', 'toggle'), start: el('button', { className: 'btn go', type: 'button', textContent: 'TV에서 재생하기', onclick: () => press(p, 'play') }) };
+  r.toggle.className = 'main';
+  r.bar = el('div', { className: 'bar' }, r.fill);
+  r.keys = el('div', { className: 'keys' }, key('−10초', '10초 뒤로', 'seek', -10), key('−3초', '3초 뒤로', 'seek', -3), r.toggle, key('+3초', '3초 앞으로', 'seek', 3), key('+10초', '10초 앞으로', 'seek', 10));
+  r.skips = el('div', { className: 'skips' }, key('이전 영상', '이전 영상', 'prev'), key('다음 영상', '다음 영상', 'next'));
+  r.box = el('div', { className: 'remote' }, el('p', {}, r.state, r.time), r.bar, r.keys, r.skips, r.start);
+  return r;
+}
+function drawRemote(p) {
+  const r = nodes.get(p.id)?.remote, s = p.play;
+  if (!r) return;
+  r.box.hidden = !!app || !p.loop || !s || (!s.on && !s.of);
+  if (r.box.hidden) return;
+  r.bar.hidden = r.keys.hidden = !s.on; r.skips.hidden = !s.on || s.of < 2;
+  r.start.hidden = s.on || !s.can;
+  r.state.textContent = s.on ? `${s.paused ? '일시정지' : '재생 중'}${s.of > 1 && s.n ? ` ${s.n}/${s.of}` : ''}` : s.open ? 'TV에 영상 목록이 나와 있어요.' : s.can ? 'TV에서 반복 재생 앱이 닫혀 있어요.' : 'TV에서 반복 재생 앱을 열면 여기서 조절할 수 있어요.';
+  const at = s.on ? playAt(s) : 0;
+  r.time.textContent = s.on && s.len ? `${clock(at)} / ${clock(s.len)}` : '';
+  r.fill.style.transform = `scaleX(${s.len ? at / s.len : 0})`;
+  if (r.paused !== s.paused) { r.paused = s.paused; r.toggle.innerHTML = s.paused ? PLAY : PAUSE; r.toggle.setAttribute('aria-label', s.paused ? '재생' : '일시정지'); }
+}
+if (!app) setInterval(() => { for (const p of peers.values()) if (p.open && p.play?.on && !p.play.paused) drawRemote(p); }, 500);
 /* 아이폰은 사진 보관함에서 고른 영상을 변환해 임시 파일로 만든 뒤에야 선택창을 닫고 페이지에 넘긴다(WebKit WKFileUploadPanel.mm, WebKit 버그 325067).
    accept를 바꿔도 소용없고, 사용자가 선택창의 옵션에서 포맷을 '현재'로 고르면 변환을 건너뛰는 것으로 보인다(실기기 확인 전). */
 const iOS = iPad || /iPhone|iPod/.test(ua);
 const IPHONE_TIP = '<b>사진 선택창이 늦게 닫히면:</b> 선택창의 <b>옵션</b>을 눌러 포맷을 <b>현재</b>(Current)로 바꾼 뒤 영상을 고르세요. 아이폰이 영상을 변환하지 않고 원본을 넘겨요.';
-const OLD_TIP = '<b>TV 앱이 이전 버전이에요.</b> TV 브라우저에서 <b class="url">ddasa912.github.io/loop/loop.apk</b>를 내려받아 다시 설치하면 앱을 닫아도 받을 수 있어요.';
+const OLD_TIP = '<b>TV 앱이 이전 버전이에요.</b> TV 브라우저에서 <b class="url">ddasa912.github.io/loop/loop.apk</b>를 내려받아 다시 설치하면 휴대폰으로 재생을 조절하고, 앱을 닫아도 받을 수 있어요.';
 // 기기끼리 넘긴 파일(blob 주소)은 저장하지 못하는 TV 브라우저가 있어, 앱은 받는 기기가 사이트에서 직접 내려받는다
 function sendApp(p) { toast(tell(p, { t: 'app' }) ? `${p.name}에서 ‘내려받기’를 누르세요.` : '상대 기기의 연결이 끊겼어요.'); }
 $('again').onclick = async () => {
@@ -549,6 +605,7 @@ function answer(accept) {
   nextAsk();
 }
 window.loopApp = {   // 앱이 부른다
+  changed() { const m = playing(); for (const p of peers.values()) tell(p, m); },
   answer(id, accept, always) {
     if (asks[0] !== id) return;
     const j = jobs.get(id);

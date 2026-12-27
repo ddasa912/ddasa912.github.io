@@ -7,6 +7,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -30,6 +31,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -40,17 +42,27 @@ import java.util.Locale;
 
 /**
  * 받아 둔 영상을 화면보호기처럼 전체 화면으로 계속 돌려 재생하는 TV 앱.
- * 저장한 영상이 있으면 열자마자 재생하고, 확인이나 뒤로 버튼을 누르면 목록이 나온다.
+ * 저장한 영상이 있으면 열자마자 재생하고, 뒤로 버튼을 누르면 목록이 나온다.
+ * 재생은 TV 리모컨과 휴대폰 페이지(control)로 조절한다.
  * 재생과 목록은 인터넷 없이 되고, 받기는 이 화면을 닫아도 뒤에서 계속된다(Standby).
  */
 public class MainActivity extends Activity implements Player.Events, Receiver.Events {
     private static final int BACK = 0xff0d1815, PANEL = 0xff16241f, DEEP = 0xff1d5447;
     private static final int INK = 0xffe6f0ec, SOFT = 0xff9bb0a8, MARK = 0xffffd23f, ON_MARK = 0xff2a2100, BAD = 0xffff9280;
-    private static final long NOTICE_MS = 5000;
+    private static final long NOTICE_MS = 5000, TICK_MS = 250;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideNotice = new Runnable() {
         @Override public void run() { notice.setVisibility(View.GONE); }
+    };
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            drawBar();
+            handler.postDelayed(this, TICK_MS);
+        }
+    };
+    private final Runnable hideBar = new Runnable() {
+        @Override public void run() { closeBar(); }
     };
     private SharedPreferences settings;
     private Library library;
@@ -60,6 +72,9 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
     private LinearLayout panel;
     private LinearLayout list;
     private TextView notice;
+    private LinearLayout bar;       // 조절할 때 잠깐 나오는 재생 위치
+    private TextView barState, barTime;
+    private ProgressBar barLine;
     private AlertDialog asking;
 
     private Library.Item current;   // 재생 중인 영상. 목록 화면이면 null
@@ -92,10 +107,11 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
         notice.setBackground(round(0xee16241f, 10));
         notice.setPadding(dp(18), dp(10), dp(18), dp(10));
         notice.setVisibility(View.GONE);
-        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        at.setMargins(dp(32), 0, dp(32), dp(28));
-        root.addView(notice, at);
+        root.addView(notice, edge(Gravity.BOTTOM));
+        bar = bar();
+        FrameLayout.LayoutParams low = edge(Gravity.BOTTOM);
+        low.width = FrameLayout.LayoutParams.MATCH_PARENT;
+        root.addView(bar, low);
         setContentView(root);
 
         // 안드로이드 13부터 이 권한이 없으면 화면을 닫은 동안 받은 것을 짧은 글로도 알리지 못한다.
@@ -128,9 +144,11 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
         current = item;
         panel.setVisibility(View.GONE);
         player.setVisibility(View.VISIBLE);
+        notice.setLayoutParams(edge(Gravity.TOP));   // 아래에는 재생 위치가 나온다
         setLoop();
         player.play(library.file(item));
-        if (starting) notice("확인 버튼을 누르면 목록이 나와요.", false);
+        if (starting) showBar("재생");
+        changed();
     }
 
     private void setLoop() {
@@ -164,6 +182,14 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
     }
 
     @Override
+    public void changed() {
+        boolean playing = current != null;
+        Standby.report(new Standby.Status(playing, playing && player.isPaused(), playing ? library.playable().indexOf(current) + 1 : 0,
+                playing ? player.position() : 0, playing ? player.length() : 0));
+        if (playing && bar.getVisibility() == View.VISIBLE) drawBar();
+    }
+
+    @Override
     public void failed() {
         if (current == null) return;
         library.setBad(current, true);
@@ -179,9 +205,89 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
         player.stop();
         player.setVisibility(View.GONE);
         notice.setVisibility(View.GONE);
+        notice.setLayoutParams(edge(Gravity.BOTTOM));
+        closeBar();
         panel.setVisibility(View.VISIBLE);
         build();
         focus(last);
+        changed();
+    }
+
+    /* ---------- 재생 조절 ---------- */
+
+    /** 휴대폰 페이지가 보낸 것. TV 리모컨도 같은 함수를 쓴다. */
+    @Override
+    public void control(String act, int seconds) {
+        if (current == null) {
+            if ("play".equals(act)) play(null);
+            return;
+        }
+        switch (act) {
+            case "toggle":
+                pause(!player.isPaused());
+                break;
+            case "seek":
+                player.seekBy(seconds * 1000);
+                showBar(Math.abs(seconds) + (seconds < 0 ? "초 뒤로" : "초 앞으로"));
+                break;
+            case "next":
+            case "prev":
+                step("next".equals(act) ? 1 : -1);
+                showBar("next".equals(act) ? "다음 영상" : "이전 영상");
+                break;
+            default:
+        }
+    }
+
+    private void pause(boolean pause) {
+        player.setPaused(pause);
+        showBar(pause ? "일시정지" : "재생");
+    }
+
+    private LinearLayout bar() {
+        LinearLayout box = column();
+        box.setBackground(round(0xee16241f, 12));
+        box.setPadding(dp(20), dp(12), dp(20), dp(12));
+        LinearLayout line = new LinearLayout(this);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        barState = text("", 16, INK, true);
+        barState.setMinWidth(dp(96));
+        line.addView(barState);
+        barLine = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        barLine.setMax(1000);
+        barLine.setProgressTintList(ColorStateList.valueOf(MARK));
+        barLine.setProgressBackgroundTintList(ColorStateList.valueOf(SOFT));
+        line.addView(barLine, new LinearLayout.LayoutParams(0, dp(14), 1));
+        barTime = text("", 15, INK);
+        barTime.setPadding(dp(16), 0, 0, 0);
+        line.addView(barTime);
+        box.addView(line);
+        box.addView(space(6));
+        box.addView(text("확인: 재생/일시정지   ◀ ▶: 3초 이동   ▲ ▼: 10초 앞/뒤   뒤로: 목록", 13, SOFT));
+        box.setVisibility(View.GONE);
+        return box;
+    }
+
+    private void showBar(String state) {
+        if (current == null) return;
+        barState.setText(state);
+        bar.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(tick);
+        tick.run();
+        handler.removeCallbacks(hideBar);
+        handler.postDelayed(hideBar, NOTICE_MS);
+    }
+
+    private void closeBar() {
+        bar.setVisibility(View.GONE);
+        handler.removeCallbacks(tick);
+        handler.removeCallbacks(hideBar);
+    }
+
+    private void drawBar() {
+        int at = player.position(), length = player.length();
+        barLine.setProgress(length > 0 ? (int) (1000L * at / length) : 0);
+        barTime.setText(length > 0 ? clock(at) + " / " + clock(length) : "");
     }
 
     /* ---------- 목록 화면 ---------- */
@@ -481,22 +587,37 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
             case KeyEvent.KEYCODE_BUTTON_A:
+            case KeyEvent.KEYCODE_SPACE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                if (first) control("toggle", 0);
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (first) pause(event.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PAUSE);
+                return true;
             case KeyEvent.KEYCODE_MENU:
             case KeyEvent.KEYCODE_BACK:   // 뗄 때 바꿔야 같은 누름이 목록의 버튼까지 누르지 않는다
                 if (event.getAction() == KeyEvent.ACTION_UP) showList();
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-            case KeyEvent.KEYCODE_MEDIA_NEXT:
-                if (first) step(1);
-                return true;
+                return seek(event, 3);
             case KeyEvent.KEYCODE_DPAD_LEFT:
-            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
-                if (first) step(-1);
+                return seek(event, -3);
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD:
+                return seek(event, 10);
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+            case KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD:
+                return seek(event, -10);
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+            case KeyEvent.KEYCODE_CHANNEL_UP:
+                if (first) control("next", 0);
                 return true;
-            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-            case KeyEvent.KEYCODE_MEDIA_PLAY:
-            case KeyEvent.KEYCODE_MEDIA_PAUSE:
-                if (first) pause(event.getKeyCode());
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                if (first) control("prev", 0);
                 return true;
             case KeyEvent.KEYCODE_MEDIA_STOP:
                 if (first) showList();
@@ -506,10 +627,9 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
         }
     }
 
-    private void pause(int key) {
-        boolean pause = key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ? !player.isPaused() : key == KeyEvent.KEYCODE_MEDIA_PAUSE;
-        player.setPaused(pause);
-        notice(pause ? "잠시 멈췄어요." : "다시 재생해요.", false);
+    private boolean seek(KeyEvent event, int seconds) {   // 누르고 있으면 천천히 이어서 옮긴다
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() % 6 == 0) control("seek", seconds);
+        return true;
     }
 
     @Override
@@ -522,6 +642,7 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
     protected void onStart() {
         super.onStart();
         Standby.attach(this, this);
+        changed();
         refresh();   // 닫아 둔 사이에 받은 영상과 바뀐 권한을 보여 준다
     }
 
@@ -567,6 +688,14 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
 
     private static FrameLayout.LayoutParams fill() {
         return new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+    }
+
+    /** 화면 위나 아래 가장자리의 가운데 */
+    private FrameLayout.LayoutParams edge(int side) {
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, side | Gravity.CENTER_HORIZONTAL);
+        at.setMargins(dp(32), dp(28), dp(32), dp(28));
+        return at;
     }
 
     private LinearLayout.LayoutParams below() {
@@ -632,7 +761,11 @@ public class MainActivity extends Activity implements Player.Events, Receiver.Ev
     }
 
     private static String time(long millis) {
-        long s = Math.round(millis / 1000.0);
+        return clock(Math.round(millis / 1000.0) * 1000);
+    }
+
+    private static String clock(long millis) {
+        long s = millis / 1000;
         return s >= 3600 ? String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
                 : String.format(Locale.US, "%d:%02d", s / 60, s % 60);
     }

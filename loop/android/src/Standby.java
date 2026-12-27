@@ -15,9 +15,14 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.widget.Toast;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -36,6 +41,24 @@ public final class Standby extends Service implements Receiver.Events {
         }
     }
 
+    /** 떠 있는 화면의 재생 상태. 휴대폰 리모컨에 보여 준다. */
+    static final class Status {
+        final boolean playing;   // 목록 화면이면 false
+        final boolean paused;
+        final int number;        // 몇 번째 영상인지. 1부터
+        final long at, length;   // 밀리초
+        private final long when = SystemClock.elapsedRealtime();
+
+        Status(boolean playing, boolean paused, int number, long at, long length) {
+            this.playing = playing;
+            this.paused = paused;
+            this.number = number;
+            this.at = at;
+            this.length = length;
+        }
+    }
+
+    private static volatile Status status;   // 화면이 없으면 null
     private static Standby running;
     private static Receiver.Events screen;   // 떠 있는 앱 화면
 
@@ -81,6 +104,7 @@ public final class Standby extends Service implements Receiver.Events {
     static void detach(Context context, Receiver.Events events) {
         if (screen != events) return;
         screen = null;
+        report(null);
         if (!wanted(context)) context.stopService(new Intent(context, Standby.class));
     }
 
@@ -88,6 +112,28 @@ public final class Standby extends Service implements Receiver.Events {
         if (running == null) return;
         if (id.equals(running.askId)) running.askId = "";
         if (running.receiver != null) running.receiver.answer(id, accept, always);
+    }
+
+    static void report(Status now) {
+        status = now;
+        if (running != null && running.receiver != null) running.receiver.changed();
+    }
+
+    /** 휴대폰에 보낼 상태. WebView의 스레드에서 부른다. */
+    static String state(Context context) {
+        Status now = status;
+        try {
+            JSONObject o = new JSONObject().put("open", now != null).put("can", now != null || canOpen(context))
+                    .put("of", Library.get(context).playable().size());
+            if (now != null && now.playing) {
+                long at = now.at + (now.paused ? 0 : SystemClock.elapsedRealtime() - now.when);
+                o.put("on", true).put("paused", now.paused).put("n", now.number)
+                        .put("at", now.length > 0 ? at % now.length : at).put("len", now.length);
+            }
+            return o.toString();
+        } catch (JSONException e) {
+            return "{}";
+        }
     }
 
     /** 다른 앱을 보는 중에도 이 앱을 띄울 수 있는지. 안드로이드 10부터 권한이 필요하다. */
@@ -236,5 +282,15 @@ public final class Standby extends Service implements Receiver.Events {
     @Override
     public void inspected() {
         if (screen != null) screen.inspected();
+    }
+
+    @Override
+    public void control(String act, int seconds) {
+        if (screen != null) {
+            screen.control(act, seconds);
+            return;
+        }
+        List<Library.Item> items = library.playable();
+        if ("play".equals(act) && !items.isEmpty()) open(items.get(0));
     }
 }
