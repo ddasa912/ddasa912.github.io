@@ -342,19 +342,37 @@ function readMesh(me) {
   return m;
 }
 
-function shapeKeys(m, me) {
-  const key = me.ptr('key');
-  if (!key || !key.num('type')) return;
-  const blocks = key.list('block'), base = key.ptr('refkey') || blocks[0], n = m.co.length / 3;
-  const data = k => { const b = k.blk('data'); return b && b.len >= n * 12 ? new Float32Array(k.f.u8.slice(b.off, b.off + n * 12).buffer) : null; };
-  const ref = base && data(base);
-  if (!ref) return;
-  for (const k of blocks) {
-    const w = k.num('curval');
-    if (!w || k.off === base.off || k.num('flag') & 1) continue;
-    const d = data(k), rb = blocks[k.num('relative')], r = rb && rb.off !== base.off ? data(rb) : ref;
-    if (d && r) for (let i = 0; i < d.length; i++) m.co[i] += w * (d[i] - r[i]);
+// 꼭짓점 그룹 하나의 가중치
+function groupWeights(me, group, n) {
+  const f = me.f, db = me.blk('dvert') || new Attrs(me).layers('v').find(l => l.type === 2)?.b, st = f.byType.get('MDeformVert'), ws = f.byType.get('MDeformWeight'), out = new Float32Array(n);
+  if (db && st && ws && db.len >= n * st.size) for (let i = 0; i < n; i++) {
+    const o = db.off + i * st.size, c = f.dv.getInt32(o + st.fields.get('totweight').off, true), w = c && f.find(f.addr(o + st.fields.get('dw').off), db);
+    for (let k = 0; w && k < c && (k + 1) * ws.size <= w.len; k++) if (f.dv.getInt32(w.off + k * ws.size + ws.fields.get('def_nr').off, true) === group) out[i] = f.dv.getFloat32(w.off + k * ws.size + ws.fields.get('weight').off, true);
   }
+  return out;
+}
+// 셰이프 키 목록. m.co는 기본 모양(Basis)으로 두고, delta()가 키를 1로 올렸을 때 꼭짓점이 움직이는 양을 준다.
+function shapeKeys(m, me, ob) {
+  const key = me.ptr('key');
+  if (!key || !key.num('type')) return [];
+  const blocks = key.list('block'), base = key.ptr('refkey') || blocks[0], n = m.co.length / 3;
+  const data = k => { const b = k && k.blk('data'); return b && b.len >= n * 12 ? new Float32Array(k.f.u8.slice(b.off, b.off + n * 12).buffer) : null; };
+  const ref = data(base);
+  if (!ref) return [];
+  m.co = ref;
+  return blocks.filter(k => k.off !== base.off).map(k => {
+    const min = k.num('slidermin'), max = k.num('slidermax', 1);
+    return {
+      name: k.str('name') || '키', min: min < max ? min : 0, max: min < max ? max : 1, value: k.num('flag') & 1 ? 0 : k.num('curval'),
+      delta() {
+        const d = data(k), r = data(blocks[k.num('relative')]) || ref, vg = k.str('vgroup');
+        if (!d) return null;
+        const gi = vg ? ob.list('defbase').concat(me.list('vertex_group_names')).findIndex(g => g.str('name') === vg) : -1, w = gi >= 0 ? groupWeights(me, gi, n) : null;
+        for (let i = 0; i < d.length; i++) d[i] = (d[i] - r[i]) * (w ? w[i / 3 | 0] : 1);
+        return d;
+      },
+    };
+  });
 }
 
 /* ───────── 모서리 표: 꼭짓점 쌍 → 번호 ───────── */
@@ -438,20 +456,22 @@ function mirror(m, md, world, ctx) {
   for (let ax = 0; ax < 3; ax++) if (axes >> ax & 1) {
     const V = m.co.length / 3, S = I4(); S[ax * 5] = -1;
     const T = mul(from, mul(S, to)), co = new Float32Array(V * 6), tmp = [0, 0, 0], map = new Int32Array(V);
-    let skip = null;
+    let skip = null, side = null;
     co.set(m.co);
     if (flag >> 8 + ax & 1) {              // 반쪽 잘라내기: 넘어간 꼭짓점은 거울 면으로 붙인다
-      const sign = flag >> 11 + ax & 1 ? -1 : 1, side = new Float32Array(V);
+      const sign = flag >> 11 + ax & 1 ? -1 : 1;
+      side = ctx.keep(() => Float32Array.from({ length: V }, (_, i) => { apply(to, co, i * 3, tmp, 0); return tmp[ax] * sign; }));
       for (let i = 0; i < V; i++) {
-        apply(to, co, i * 3, tmp, 0); side[i] = tmp[ax] * sign;
+        apply(to, co, i * 3, tmp, 0);
         if (side[i] < 0) { tmp[ax] = 0; apply(from, tmp, 0, co, i * 3); }
       }
       skip = (s, e) => { for (let i = s; i < e; i++) if (side[m.lv[i]] > tol) return false; return true; };
     }
+    for (let i = 0; i < V; i++) apply(T, co, i * 3, co, (V + i) * 3);
+    const near = ctx.keep(() => Uint8Array.from({ length: V }, (_, i) => { const a = i * 3, b = (V + i) * 3; return !(flag & 128) && Math.hypot(co[a] - co[b], co[a + 1] - co[b + 1], co[a + 2] - co[b + 2]) < tol; }));
     for (let i = 0; i < V; i++) {
       const a = i * 3, b = (V + i) * 3;
-      apply(T, co, a, co, b);
-      if (!(flag & 128) && Math.hypot(co[a] - co[b], co[a + 1] - co[b + 1], co[a + 2] - co[b + 2]) < tol) {
+      if (near[i]) {
         for (let k = 0; k < 3; k++) co[a + k] = co[b + k] = (co[a + k] + co[b + k]) / 2;
         map[i] = i;
       } else map[i] = V + i;
@@ -708,7 +728,7 @@ function earClip(m, s, e, fn, p, out) {
   }
   out.push(s + idx[0], s + idx[1], s + idx[2]);
 }
-function toTriangles(m, needCol) {
+function toTriangles(m, needCol, movable) {
   const { co, off, lv } = m, P = off.length - 1, L = lv.length, fn = faceNormals(m), E = new EdgeMap(m), cosT = m.thresh == null ? -2 : Math.cos(m.thresh);
   // 부드럽게 이어지는 면끼리 같은 꼭짓점의 법선을 합친다
   const root = new Int32Array(L), face = new Int32Array(L), find = i => { while (root[i] !== i) { root[i] = root[root[i]]; i = root[i]; } return i; }, sharp = new Uint8Array(E.n);
@@ -722,12 +742,21 @@ function toTriangles(m, needCol) {
     const i2 = next(i), j2 = next(j), same = lv[i] === lv[j];
     root[find(i)] = find(same ? j : j2); root[find(i2)] = find(same ? j2 : j);
   }
-  const nor = new Float32Array(L * 3);
-  for (let i = 0; i < L; i++) {
-    const p = face[i], s = off[p], n = off[p + 1] - s, k = i - s, r = find(i) * 3;
-    const w = m.smooth[p] ? cornerAngle(co, lv[s + (k + n - 1) % n] * 3, lv[i] * 3, lv[s + (k + 1) % n] * 3) : 1;
-    for (let c = 0; c < 3; c++) nor[r + c] += fn[p * 3 + c] * w;
-  }
+  const normals = (co, fn) => {
+    const nor = new Float32Array(L * 3);
+    for (let i = 0; i < L; i++) {
+      const p = face[i], s = off[p], n = off[p + 1] - s, k = i - s, r = find(i) * 3;
+      const w = m.smooth[p] ? cornerAngle(co, lv[s + (k + n - 1) % n] * 3, lv[i] * 3, lv[s + (k + 1) % n] * 3) : 1;
+      for (let c = 0; c < 3; c++) nor[r + c] += fn[p * 3 + c] * w;
+    }
+    return nor;
+  };
+  const place = (co, nor, pos, out) => {
+    for (let i = 0; i < N; i++) {
+      const s = src[i], r = find(s) * 3, l = Math.hypot(nor[r], nor[r + 1], nor[r + 2]) || 1;
+      for (let k = 0; k < 3; k++) { pos[i * 3 + k] = co[lv[s] * 3 + k]; out[i * 3 + k] = nor[r + k] / l; }
+    }
+  };
   // 같은 점은 한 번만 보낸다
   const V = co.length / 3, head = new Int32Array(V).fill(-1), link = new Int32Array(L), id = new Int32Array(L), src = new Int32Array(L);
   const uv = m.uv, col = needCol ? m.col : null;
@@ -739,9 +768,23 @@ function toTriangles(m, needCol) {
     if (q >= 0) id[i] = id[q]; else { link[i] = head[v]; head[v] = i; src[N] = i; id[i] = N++; }
   }
   const g = { pos: new Float32Array(N * 3), nor: new Float32Array(N * 3), uv: uv && new Float32Array(N * 2), col: col && new Float32Array(N * 3), idx: null, groups: [] };
+  place(co, normals(co, fn), g.pos, g.nor);
+  if (movable) {                          // 꼭짓점만 옮긴 같은 메시 → 달라진 점만 추려서 준다
+    const pos0 = g.pos.slice(), nor0 = g.nor.slice();
+    g.moved = co2 => {
+      if (co2.length !== co.length) return null;
+      const pos = new Float32Array(N * 3), nor = new Float32Array(N * 3), idx = [], eps = 1e-6;
+      place(co2, normals(co2, faceNormals({ ...m, co: co2 })), pos, nor);
+      for (let i = 0; i < N * 3; i++) { pos[i] -= pos0[i]; nor[i] -= nor0[i]; }
+      for (let i = 0; i < N; i++) { const a = i * 3; if (Math.abs(pos[a]) + Math.abs(pos[a + 1]) + Math.abs(pos[a + 2]) > eps || Math.abs(nor[a]) + Math.abs(nor[a + 1]) + Math.abs(nor[a + 2]) > 1e-3) idx.push(i); }
+      const d = new Float32Array(idx.length * 6);
+      idx.forEach((v, i) => { for (let k = 0; k < 3; k++) { d[i * 6 + k] = pos[v * 3 + k]; d[i * 6 + 3 + k] = nor[v * 3 + k]; } });
+      return { idx: Uint32Array.from(idx), d };
+    };
+  }
   for (let i = 0; i < N; i++) {
-    const s = src[i], r = find(s) * 3, l = Math.hypot(nor[r], nor[r + 1], nor[r + 2]) || 1;
-    for (let k = 0; k < 3; k++) { g.pos[i * 3 + k] = co[lv[s] * 3 + k]; g.nor[i * 3 + k] = nor[r + k] / l; if (col) g.col[i * 3 + k] = col[s * 3 + k]; }
+    const s = src[i];
+    if (col) for (let k = 0; k < 3; k++) g.col[i * 3 + k] = col[s * 3 + k];
     if (uv) { g.uv[i * 2] = uv[s * 2]; g.uv[i * 2 + 1] = 1 - uv[s * 2 + 1]; }      // 그림을 뒤집지 않으려고 V를 뒤집는다
   }
   const byMat = new Map(), size = p => Math.max(0, off[p + 1] - off[p] - 2) * 3;
@@ -927,10 +970,12 @@ const MAX_CORNERS = 3e6;                   // 휴대폰 메모리를 넘지 않�
 export async function readBlend(buf, tell = () => {}) {
   const f = await BlendFile.open(buf);
   tell('build');
-  const skipped = new Set(), worlds = new Map(), mats = new Materials(f), geoms = [], objects = [], cache = new Map();
+  const skipped = new Set(), worlds = new Map(), mats = new Materials(f), geoms = [], objects = [], cache = new Map(), shapes = new Map();
   let used = 0, busy = new Set();
   const ctx = {
     skip: s => skipped.add(s), room: () => MAX_CORNERS - used, lowered: false,
+    // 셰이프 키를 다시 계산할 때는 기본 모양에서 정한 것(거울에서 붙일 점 등)을 그대로 써야 점의 수가 같다
+    tape: null, turn: -1, keep(make) { if (this.turn >= 0) return this.tape[this.turn++]; const v = make(); this.tape?.push(v); return v; },
     world(ob) {
       if (worlds.has(ob.off)) return worlds.get(ob.off);
       if (busy.has(ob.off)) return I4();
@@ -964,15 +1009,31 @@ export async function readBlend(buf, tell = () => {}) {
   function geometry(ob, data, type) {
     const plain = !ob.list('modifiers').length, key = plain ? 'd' + data.off : 'o' + ob.off;
     if (cache.has(key)) return cache.get(key);
-    let m = null;
+    let m = null, keys = [];
     const slots = slotMaterials(ob, data);
     if (type === 1) {
       m = readMesh(data);
-      if (m) { shapeKeys(m, data); const want = slots.map(i => mats.list[i]?.map?.uv).find(Boolean), named = want && m.uvNamed && m.uvNamed(want); if (named) m.uv = named; }
+      if (m) { keys = shapeKeys(m, data, ob); const want = slots.map(i => mats.list[i]?.map?.uv).find(Boolean), named = want && m.uvNamed && m.uvNamed(want); if (named) m.uv = named; }
     } else m = curveMesh(data, ctx);
-    if (m && !plain) m = modifiers(m, ob, data, ctx.world(ob), ctx);
     let id = -1;
-    if (m && m.off.length > 1) { used += m.lv.length; id = geoms.push(toTriangles(m, slots.some(i => mats.list[i]?.vcol))) - 1; }
+    if (m) {
+      const base = m, before = used, tape = ctx.tape = [], build = b => (plain ? b : modifiers({ ...b, co: b.co.slice() }, ob, data, ctx.world(ob), ctx));
+      ctx.turn = -1;
+      m = build(base);
+      if (m.off.length > 1) {
+        const g = toTriangles(m, slots.some(i => mats.list[i]?.vcol), keys.length > 0), moved = g.moved;
+        used += m.lv.length; delete g.moved;
+        id = geoms.push(g) - 1;
+        g.keys = keys.map(({ name, min, max, value }) => ({ name, min, max, value }));
+        if (keys.length) shapes.set(id, k => {
+          const d = keys[k]?.delta(), now = used;
+          if (!d) return null;
+          for (let i = 0; i < d.length; i++) d[i] += base.co[i];
+          ctx.tape = tape; ctx.turn = 0; used = before;
+          try { return moved(build({ ...base, co: d }).co); } finally { used = now; ctx.turn = -1; }
+        });
+      }
+    }
     cache.set(key, id);
     return id;
   }
@@ -1027,12 +1088,21 @@ export async function readBlend(buf, tell = () => {}) {
   return {
     version: f.version, objects, geoms, materials: mats.list, images: mats.images,
     missing: mats.images.filter((im, i) => usedImg.has(i) && !im.data).map(im => im.name), skipped: [...skipped], lowered: ctx.lowered,
+    shape: (geom, key) => shapes.get(geom)?.(key) || null,      // 키 하나가 점을 옮기는 양 (쓸 때 계산)
   };
 }
 
-if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async e => {
+let shape = null;
+if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = async ({ data: q }) => {
+  if (q.key !== undefined) {
+    let r = null;
+    try { r = shape(q.geom, q.key); } catch (e) { console.error(e); }
+    postMessage({ geom: q.geom, key: q.key, moved: r }, r ? [r.idx.buffer, r.d.buffer] : []);
+    return;
+  }
   try {
-    const r = await readBlend(e.data, stage => postMessage({ stage })), move = [];
+    const r = await readBlend(q.buf, stage => postMessage({ stage })), move = [];
+    shape = r.shape; delete r.shape;
     for (const g of r.geoms) for (const k of ['pos', 'nor', 'uv', 'col', 'idx']) if (g[k]) move.push(g[k].buffer);
     for (const i of r.images) if (i.data) move.push(i.data.buffer);
     postMessage({ done: r }, move);

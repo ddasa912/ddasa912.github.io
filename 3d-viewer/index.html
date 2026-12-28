@@ -9,10 +9,10 @@
 <style>
 :root{
   color-scheme:light dark;
-  --bg:#e9efed; --ink:#10261f; --soft:#546961; --deep:#123c34; --on-deep:#fff; --mark:#ffd23f; --on-mark:#2a2100; --focus:#10261f; --bar:#ffffffd9; --bad:#a3301c; --stage:#b9c8c3;
+  --bg:#e9efed; --ink:#10261f; --soft:#546961; --deep:#123c34; --on-deep:#fff; --mark:#ffd23f; --on-mark:#2a2100; --focus:#10261f; --bar:#ffffffd9; --bad:#a3301c; --stage:#b9c8c3; --range:#123c34;
 }
 @media (prefers-color-scheme:dark){:root{
-  --bg:#0d1815; --ink:#e6f0ec; --soft:#9bb0a8; --deep:#1d5447; --focus:#fff; --bar:#16261fd9; --bad:#ff9d88; --stage:#22302b;
+  --bg:#0d1815; --ink:#e6f0ec; --soft:#9bb0a8; --deep:#1d5447; --focus:#fff; --bar:#16261fd9; --bad:#ff9d88; --stage:#22302b; --range:#ffd23f;
 }}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -36,6 +36,18 @@ button:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 #note{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));max-width:520px;margin:0 auto;padding:12px 16px;border-radius:14px;background:var(--bar);font-size:.925rem;display:flex;gap:12px;align-items:center}
 #note p{flex:1;min-width:0;max-height:30vh;overflow:auto}
 #note button{min-height:44px;padding:0 14px;flex:none}
+#keysOpen{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom));min-height:48px;padding:0 20px;white-space:nowrap}
+.keys #note{bottom:calc(72px + env(safe-area-inset-bottom))}
+#keys{position:fixed;left:0;right:0;bottom:0;max-width:560px;margin:0 auto;max-height:44%;display:flex;flex-direction:column;background:var(--bg);border-radius:18px 18px 0 0;box-shadow:0 -2px 16px #0003}
+#keys header{display:flex;align-items:center;gap:8px;padding:10px 12px 8px 18px}
+#keys h2{margin:0;flex:1;font-size:1.0625rem}
+#keys header button{min-height:44px;padding:0 14px}
+#keys .plain{background:none;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+#keyFind{font:inherit;margin:0 18px 6px;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--soft);background:transparent;color:inherit}
+#keyList{overflow:auto;overscroll-behavior:contain;padding:0 18px calc(14px + env(safe-area-inset-bottom))}
+#keyList label{display:grid;grid-template-columns:1fr auto;column-gap:12px;padding:4px 0}
+#keyList output{color:var(--soft);font-variant-numeric:tabular-nums}
+#keyList input{grid-column:1/-1;width:100%;height:36px;margin:0;accent-color:var(--range);touch-action:pan-y}
 #busy{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:var(--bg);text-align:center;padding:24px}
 #busy i{width:44px;height:44px;border-radius:50%;border:4px solid color-mix(in srgb,var(--ink) 18%,transparent);border-top-color:var(--ink);animation:r 1s linear infinite}
 @keyframes r{to{transform:rotate(1turn)}}
@@ -54,6 +66,12 @@ button:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 </main>
 <div id="top" hidden><span id="name"></span><button id="again" type="button">다른 파일</button></div>
 <div id="note" role="status" hidden><p id="noteText"></p><button id="noteClose" type="button">닫기</button></div>
+<button id="keysOpen" type="button" aria-expanded="false" hidden></button>
+<section id="keys" aria-label="셰이프 키" hidden>
+  <header><h2>셰이프 키</h2><button id="keysZero" class="plain" type="button">모두 0으로</button><button id="keysClose" type="button">닫기</button></header>
+  <input id="keyFind" type="search" placeholder="이름으로 찾기 (예: jawOpen)" aria-label="셰이프 키 이름으로 찾기" autocomplete="off" autocapitalize="off" spellcheck="false" hidden>
+  <div id="keyList"></div>
+</section>
 <div id="busy" role="status" hidden><i></i><span id="busyText"></span></div>
 <!-- accept를 쓰면 아이폰과 안드로이드에서 .blend가 회색으로 막힐 수 있어 쓰지 않는다 -->
 <input id="file" type="file" multiple hidden>
@@ -101,8 +119,11 @@ function draw() {
 }
 function resize() {
   if (!gl || canvas.hidden) return;
-  const w = innerWidth, h = innerHeight;
-  gl.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); draw();
+  const w = innerWidth, h = innerHeight, cover = $('keys').hidden ? 0 : $('keys').offsetHeight;
+  gl.setSize(w, h, false); camera.aspect = w / h;
+  // 슬라이더 판이 가리는 만큼 모델을 위로 올려 보여 준다
+  if (cover) camera.setViewOffset(w, h, 0, cover / 2, w, h); else camera.clearViewOffset();
+  camera.updateProjectionMatrix(); draw();
 }
 function fit() {
   model.updateMatrixWorld(true);
@@ -121,12 +142,76 @@ function reset() {
 }
 function close() {
   if (!model) return;
+  model.userData.worker?.terminate();
   scene.remove(model);
   model.traverse(o => {
     o.geometry?.dispose();
     for (const m of [].concat(o.material || [])) { for (const v of Object.values(m)) if (v?.isTexture) { v.image?.close?.(); v.dispose(); } m.dispose(); }
   });
   model = null;
+}
+
+/* ───────── 셰이프 키 ─────────
+   이름이 같은 키(얼굴과 이빨의 jawOpen 등)는 슬라이더 하나로 함께 움직인다. */
+function showKeys(keys) {
+  const by = new Map(), list = $('keyList');
+  for (const k of keys) { const o = by.get(k.name); if (o) { o.sets.push(k.set); o.min = Math.min(o.min, k.min); o.max = Math.max(o.max, k.max); } else by.set(k.name, { ...k, sets: [k.set] }); }
+  list.replaceChildren(...[...by.values()].map(k => {
+    const row = document.createElement('label'), name = document.createElement('span'), out = document.createElement('output'), range = document.createElement('input');
+    const show = () => { out.textContent = (+range.value).toFixed(2); };
+    range.type = 'range'; range.min = k.min; range.max = k.max; range.step = .01; range.value = k.value; name.textContent = k.name; row.dataset.name = k.name.toLowerCase();
+    range.oninput = () => { show(); for (const set of k.sets) set(+range.value); draw(); };
+    show(); row.append(name, out, range); return row;
+  }));
+  $('keyFind').value = ''; $('keyFind').hidden = by.size < 10;
+  $('keysOpen').textContent = `셰이프 키 ${by.size}개`; $('keysOpen').hidden = !by.size;
+  document.body.classList.toggle('keys', by.size > 0);
+  $('keys').hidden = true; list.scrollTop = 0;
+}
+function openKeys(on) {
+  $('keys').hidden = !on; $('keysOpen').hidden = on; $('keysOpen').setAttribute('aria-expanded', on);
+  if (on) say();
+  resize(); (on ? $('keysClose') : $('keysOpen')).focus({ preventScroll: true });
+}
+function morphKeys(root) {                 // .fbx, .glb, .usdz: three.js의 모프 타깃
+  const out = [];
+  root.traverse(o => {
+    if (!o.isMesh || !o.morphTargetDictionary || !o.morphTargetInfluences) return;
+    o.frustumCulled = false;
+    for (const [name, i] of Object.entries(o.morphTargetDictionary)) {
+      const w = o.geometry.userData.morphWeights?.[i];
+      if (w) o.morphTargetInfluences[i] = w;
+      out.push({ name: /^\d+$/.test(name) ? `키 ${+name + 1}` : name.replace(/^blendShape\d*\./i, ''), min: 0, max: 1, value: o.morphTargetInfluences[i], set: v => { o.morphTargetInfluences[i] = v; } });
+    }
+  });
+  return out;
+}
+// .blend: 움직인 양을 워커에서 처음 쓸 때 한 번 받아 와 직접 더한다. 키가 수십 개여도 메모리를 적게 쓴다.
+function blendKeys(worker, geoms, geos) {
+  const out = [], waits = [], pending = new Map();
+  worker.onmessage = ({ data: d }) => { const k = d.geom + ',' + d.key; pending.get(k)?.(d.moved); pending.delete(k); };
+  geoms.forEach((g, geom) => {
+    if (!g.keys?.length) return;
+    const pos = geos[geom].attributes.position, nor = geos[geom].attributes.normal, pos0 = pos.array.slice(), nor0 = nor.array.slice(), w = g.keys.map(() => 0), moved = [];
+    const apply = () => {
+      pos.array.set(pos0); nor.array.set(nor0);
+      w.forEach((v, k) => {
+        const m = moved[k]; if (!v || !m || !m.idx) return;
+        for (let i = 0, n = m.idx.length; i < n; i++) { const a = m.idx[i] * 3, b = i * 6; for (let c = 0; c < 3; c++) { pos.array[a + c] += v * m.d[b + c]; nor.array[a + c] += v * m.d[b + 3 + c]; } }
+      });
+      pos.needsUpdate = nor.needsUpdate = true;
+    };
+    g.keys.forEach((k, key) => {
+      const set = v => {
+        w[key] = v;
+        if (moved[key]?.idx || moved[key] === null) return apply();
+        return moved[key] ||= new Promise(ok => { pending.set(geom + ',' + key, ok); worker.postMessage({ geom, key }); }).then(m => { moved[key] = m; apply(); draw(); });
+      };
+      out.push({ ...k, set });
+      if (k.value) waits.push(set(k.value));
+    });
+  });
+  return { keys: out, ready: Promise.all(waits) };
 }
 
 /* ───────── 파일별 읽기: { root, missing: 빠진 그림, skipped: 표시하지 못한 것 } ───────── */
@@ -203,10 +288,10 @@ async function openUsd(buf, side) {
 function blendWorker(buf) {
   return new Promise((ok, no) => {
     const w = new Worker(new URL('blend.js', import.meta.url), { type: 'module' });
-    const end = (f, v) => { w.terminate(); f(v); };
-    w.onmessage = ({ data: d }) => { if (d.stage) busy('모양을 만들고 있어요'); else if (d.done) end(ok, d.done); else end(no, new Error(d.error)); };
+    const end = (f, v) => { if (!v.geoms?.some(g => g.keys?.length)) w.terminate(); f(v); };
+    w.onmessage = ({ data: d }) => { if (d.stage) busy('모양을 만들고 있어요'); else if (d.done) { d.done.worker = w; end(ok, d.done); } else end(no, new Error(d.error)); };
     w.onerror = e => { e.preventDefault(); end(no, new Error(e.message || 'worker')); };
-    w.postMessage(buf, [buf]);
+    w.postMessage({ buf }, [buf]);
   });
 }
 async function decode(im, side) {
@@ -266,19 +351,24 @@ async function openBlend(buf, side) {
     g.groups.forEach((x, i) => b.addGroup(x.start, x.count, i));
     return b;
   });
+  let keys = [];
+  if (d.geoms.some(g => g.keys?.length)) {
+    const b = blendKeys(d.worker, d.geoms, geos);
+    keys = b.keys; root.userData.worker = d.worker; await b.ready;
+  }
   for (const o of d.objects) {
     const g = d.geoms[o.geom], pick = n => (o.mats.length ? o.mats[Math.min(Math.max(n, 0), o.mats.length - 1)] : -1);
     const mesh = new T.Mesh(geos[o.geom], g.groups.map(x => material(pick(x.mat), g)));
-    mesh.name = o.name; mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(o.matrix); root.add(mesh);
+    mesh.name = o.name; mesh.frustumCulled = !g.keys?.length; mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(o.matrix); root.add(mesh);
   }
-  return { root, missing, skipped: d.skipped, lowered: d.lowered };
+  return { root, missing, skipped: d.skipped, lowered: d.lowered, keys };
 }
 
 /* ───────── 열기 ───────── */
 function busy(text) { $('busy').hidden = !text; $('busyText').textContent = text || ''; }
 function fail(text) {
   busy(); $('error').textContent = text; $('error').hidden = false;
-  if (!model) { document.body.className = ''; $('start').hidden = false; $('top').hidden = canvas.hidden = $('note').hidden = true; } else say(text);
+  if (!model) { document.body.className = ''; $('start').hidden = false; $('top').hidden = canvas.hidden = $('note').hidden = $('keys').hidden = $('keysOpen').hidden = true; } else say(text);
 }
 function say(text) { $('note').hidden = !text; $('noteText').textContent = text || ''; }
 const few = a => (a.length > 3 ? a.slice(0, 3).join(', ') + ` 외 ${a.length - 3}개` : a.join(', '));
@@ -308,15 +398,15 @@ async function open(files) {
       console.error(e);
       throw new Told(kind === 'fbx' && /version/i.test(e.message) ? '너무 오래된 FBX 형식이에요. FBX 2011 이상으로 다시 저장해 주세요.' : '파일을 읽지 못했어요. 손상됐거나 이 뷰어가 모르는 방식으로 저장된 파일이에요.');
     }
-    if (kind !== 'blend') tidy(r.root);
+    if (kind !== 'blend') { tidy(r.root); r.keys = morphKeys(r.root); }
     const before = model, was = home;
     model = r.root;
     canvas.hidden = false;
     try { gl.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; fit(); }
     catch (e) { model = before; home = was; canvas.hidden = !before; throw e; }
     if (before) { const now = model; model = before; close(); model = now; }
-    scene.add(model); draw();
-    $('start').hidden = true; $('top').hidden = false; document.body.className = 'on'; $('name').textContent = main.name; busy();
+    scene.add(model); document.body.className = 'on'; showKeys(r.keys); resize();
+    $('start').hidden = true; $('top').hidden = false; $('name').textContent = main.name; busy();
     const notes = [], miss = [...r.missing], skip = r.skipped || [];
     if (miss.length) notes.push(`모델에 들어 있지 않은 그림이 있어요 (${few(miss)}). 모델과 그림 파일을 함께 선택하면 색이 나와요.`);
     if (skip.length) notes.push(`블렌더에서만 계산되는 부분은 빠져 있어요 (${few(skip)}).`);
@@ -329,6 +419,10 @@ async function open(files) {
   }
 }
 $('open').onclick = $('again').onclick = () => $('file').click();
+$('keysOpen').onclick = () => openKeys(true);
+$('keysClose').onclick = () => openKeys(false);
+$('keysZero').onclick = () => { for (const x of $('keyList').querySelectorAll('input')) if (+x.value) { x.value = 0; x.oninput(); } };
+$('keyFind').oninput = e => { const q = e.target.value.trim().toLowerCase(); for (const x of $('keyList').children) x.hidden = !x.dataset.name.includes(q); };
 $('noteClose').onclick = () => say();
 $('file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; open(f); };
 addEventListener('dragover', e => e.preventDefault());
