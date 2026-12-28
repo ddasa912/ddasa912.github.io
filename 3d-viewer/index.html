@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3D 파일 보기</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23123c34'/%3E%3Cpath d='M16 6l9 5v10l-9 5-9-5V11zM7 11l9 5 9-5M16 16v10' stroke='%23ffd23f' stroke-width='2.4' fill='none' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="modulepreload" href="lib/three.js">
+<style>
+:root{
+  color-scheme:light dark;
+  --bg:#e9efed; --ink:#10261f; --soft:#546961; --deep:#123c34; --on-deep:#fff; --mark:#ffd23f; --on-mark:#2a2100; --focus:#10261f; --bar:#ffffffd9; --bad:#a3301c; --stage:#b9c8c3;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0d1815; --ink:#e6f0ec; --soft:#9bb0a8; --deep:#1d5447; --focus:#fff; --bar:#16261fd9; --bad:#ff9d88; --stage:#22302b;
+}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+body.on{background:var(--stage)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+h1,p{margin:0}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+button{font:inherit;font-weight:700;border:0;border-radius:14px;background:var(--deep);color:var(--on-deep);cursor:pointer;touch-action:manipulation}
+button:is(:active){background:var(--mark);color:var(--on-mark)}
+@media(hover:hover){button:hover{background:var(--mark);color:var(--on-mark)}}
+button:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;gap:24px;max-width:480px;margin:0 auto;padding:24px 20px calc(24px + env(safe-area-inset-bottom))}
+#start h1{font-size:1.5rem;line-height:1.35;letter-spacing:-.01em}
+#start p{color:var(--soft);margin-top:4px}
+#start button{min-height:120px;width:100%;font-size:1.25rem}
+#error{color:var(--bad)!important;font-weight:600}
+#top{position:fixed;left:0;right:0;top:0;display:flex;align-items:center;gap:12px;padding:calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left));pointer-events:none}
+#top span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+#top button{pointer-events:auto;min-height:44px;padding:0 16px;flex:none}
+#note{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));max-width:520px;margin:0 auto;padding:12px 16px;border-radius:14px;background:var(--bar);font-size:.925rem;display:flex;gap:12px;align-items:center}
+#note p{flex:1;min-width:0;max-height:30vh;overflow:auto}
+#note button{min-height:44px;padding:0 14px;flex:none}
+#busy{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:var(--bg);text-align:center;padding:24px}
+#busy i{width:44px;height:44px;border-radius:50%;border:4px solid color-mix(in srgb,var(--ink) 18%,transparent);border-top-color:var(--ink);animation:r 1s linear infinite}
+@keyframes r{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){#busy i{animation-duration:4s}}
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="3D 모델. 밀어서 돌리고 두 손가락으로 확대합니다." hidden></canvas>
+<main id="start">
+  <div>
+    <h1>3D 파일 보기</h1>
+    <p>.blend, .fbx, .glb, .usdz 파일을 열고 밀어서 돌려 보세요. 파일은 이 기기 안에서만 열려요.</p>
+  </div>
+  <p id="error" role="alert" hidden></p>
+  <button id="open" type="button">파일 열기</button>
+</main>
+<div id="top" hidden><span id="name"></span><button id="again" type="button">다른 파일</button></div>
+<div id="note" role="status" hidden><p id="noteText"></p><button id="noteClose" type="button">닫기</button></div>
+<div id="busy" role="status" hidden><i></i><span id="busyText"></span></div>
+<!-- accept를 쓰면 아이폰과 안드로이드에서 .blend가 회색으로 막힐 수 있어 쓰지 않는다 -->
+<input id="file" type="file" multiple hidden>
+
+<script type="module">
+import * as T from './lib/three.js';
+
+const $ = id => document.getElementById(id);
+const canvas = $('view'), KINDS = ['blend', 'fbx', 'glb', 'gltf', 'usdz', 'usdc', 'usda', 'usd'];
+const ext = n => (/\.([a-z0-9]+)$/i.exec(n) || [])[1]?.toLowerCase() || '';
+class Told extends Error {}               // 사용자에게 그대로 보여 줄 문장
+
+/* ───────── 화면 ───────── */
+let gl, scene, camera, controls, light, model = null, home = null, pending = false;
+function setup() {
+  if (gl) return;
+  try { gl = new T.WebGLRenderer({ canvas, antialias: true, alpha: true }); }
+  catch { throw new Told('이 브라우저에서는 3D 화면을 켤 수 없어요. 다른 브라우저로 열어 보세요.'); }
+  gl.setPixelRatio(Math.min(devicePixelRatio, 2));
+  gl.toneMapping = T.NeutralToneMapping;
+  scene = new T.Scene();
+  scene.environmentIntensity = .55;
+  const pm = new T.PMREMGenerator(gl);
+  scene.environment = pm.fromScene(new T.RoomEnvironment(), .04).texture;
+  camera = new T.PerspectiveCamera(40, 1, .01, 1000);
+  light = new T.DirectionalLight(0xffffff, 1.5);
+  light.position.set(-1, 1.5, 1);         // 카메라를 따라다니는 빛이라 어느 쪽에서 봐도 어둡지 않다
+  camera.add(light, light.target); light.target.position.set(0, 0, -1);
+  scene.add(camera);
+  controls = new T.OrbitControls(camera, canvas);
+  controls.enableDamping = true; controls.dampingFactor = .08; controls.zoomSpeed = 1.2;
+  controls.addEventListener('change', draw);
+  addEventListener('resize', resize);
+  let last = 0, lx = 0, ly = 0;           // 두 번 톡톡 치면 처음 위치로
+  canvas.addEventListener('pointerup', e => {
+    if (e.timeStamp - last < 300 && Math.hypot(e.clientX - lx, e.clientY - ly) < 24) { reset(); last = 0; } else last = e.timeStamp;
+    lx = e.clientX; ly = e.clientY;
+  });
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); close(); fail('메모리가 부족해서 화면이 멈췄어요. 페이지를 새로 고친 뒤 더 작은 파일로 열어 보세요.'); });
+}
+function draw() {
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(() => { pending = false; if (!model) return; controls.update(); gl.render(scene, camera); });
+}
+function resize() {
+  if (!gl || canvas.hidden) return;
+  const w = innerWidth, h = innerHeight;
+  gl.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); draw();
+}
+function fit() {
+  model.updateMatrixWorld(true);
+  const box = new T.Box3().setFromObject(model), s = box.getBoundingSphere(new T.Sphere());
+  if (box.isEmpty() || !(s.radius > 0) || !Number.isFinite(s.radius)) throw new Told('이 파일에는 보여 줄 모양이 없어요.');
+  home = { c: s.center, r: s.radius };
+  reset();
+}
+function reset() {
+  const { c, r } = home, half = T.MathUtils.degToRad(camera.fov / 2), d = r / Math.sin(Math.min(half, Math.atan(Math.tan(half) * camera.aspect))) * 1.02;
+  camera.near = r / 500; camera.far = r * 60; camera.updateProjectionMatrix();
+  controls.minDistance = r / 50; controls.maxDistance = r * 20;
+  controls.target.copy(c);
+  camera.position.copy(c).add(new T.Vector3(.55, .4, 1).normalize().multiplyScalar(d));
+  controls.update(); draw();
+}
+function close() {
+  if (!model) return;
+  scene.remove(model);
+  model.traverse(o => {
+    o.geometry?.dispose();
+    for (const m of [].concat(o.material || [])) { for (const v of Object.values(m)) if (v?.isTexture) { v.image?.close?.(); v.dispose(); } m.dispose(); }
+  });
+  model = null;
+}
+
+/* ───────── 파일별 읽기: { root, missing: 빠진 그림, skipped: 표시하지 못한 것 } ───────── */
+const baseName = u => { try { u = decodeURIComponent(u); } catch {} return u.split(/[\\/]/).pop().toLowerCase(); };
+function manager(side, missing) {          // 모델이 따로 부르는 파일은 함께 고른 파일에서만 찾는다
+  const m = new T.LoadingManager(), urls = [];
+  let left = 0, wake = () => {};
+  const { itemStart, itemEnd } = m;
+  m.itemStart = u => { left++; itemStart(u); };
+  m.itemEnd = u => { left--; itemEnd(u); if (!left) wake(); };
+  m.setURLModifier(u => {
+    if (/^(blob|data):/.test(u)) return u;
+    const f = side.get(baseName(u));
+    if (!f) { missing.add(u.split(/[\\/]/).pop()); return 'data:,'; }
+    const b = URL.createObjectURL(f); urls.push(b); return b;
+  });
+  m.addHandler(/\.tga$/i, new T.TGALoader(m));
+  m.settled = () => new Promise(ok => { const end = () => { clearTimeout(t); setTimeout(ok); }, t = setTimeout(ok, 20000); wake = end; if (!left) end(); });
+  m.free = () => urls.forEach(u => URL.revokeObjectURL(u));
+  return m;
+}
+const hasImage = t => t.isCompressedTexture || t.isDataTexture || (t.image && (t.image.width || t.image.data));
+function tidy(root) {                      // 파일에 든 조명은 단위가 제각각이라 빼고, 못 읽은 그림은 떼어 낸다
+  const drop = [];
+  root.traverse(o => {
+    if (o.isLight || o.isCamera) drop.push(o);
+    if (o.isSkinnedMesh) o.frustumCulled = false;
+    if (!o.isMesh) return;
+    if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+    const fix = m => {
+      for (const [k, v] of Object.entries(m)) if (v?.isTexture && !hasImage(v)) m[k] = null;
+      if (!m.isMeshPhongMaterial && !m.isMeshLambertMaterial) { m.needsUpdate = true; return m; }
+      return new T.MeshStandardMaterial({     // FBX의 옛 재질은 주변 빛을 받지 못해 바꿔 준다
+        name: m.name, color: m.color, map: m.map, normalMap: m.normalMap, normalScale: m.normalScale, bumpMap: m.bumpMap, bumpScale: m.bumpScale, aoMap: m.aoMap,
+        emissive: m.emissive, emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity, alphaMap: m.alphaMap, opacity: m.opacity || 1, transparent: m.transparent && m.opacity > 0, alphaTest: m.alphaTest,
+        vertexColors: m.vertexColors, side: T.DoubleSide, metalness: 0, roughness: T.MathUtils.clamp(Math.sqrt(2 / ((m.shininess ?? 10) + 2)), .25, 1),
+      });
+    };
+    o.material = Array.isArray(o.material) ? o.material.map(fix) : fix(o.material);
+  });
+  for (const o of drop) o.parent?.remove(o);
+}
+
+async function openGltf(buf, side) {
+  const missing = new Set(), m = manager(side, missing), here = p => new URL(p, import.meta.url).href;
+  const draco = new T.DRACOLoader().setDecoderPath(here('lib/draco/')), ktx = new T.KTX2Loader().setTranscoderPath(here('lib/basis/')).detectSupport(gl);
+  try {
+    const g = await new T.GLTFLoader(m).setDRACOLoader(draco).setKTX2Loader(ktx).setMeshoptDecoder(T.MeshoptDecoder).parseAsync(buf, '');
+    await m.settled();
+    return { root: g.scene || g.scenes[0], missing };
+  } finally { draco.dispose(); ktx.dispose(); m.free(); }
+}
+async function openFbx(buf, side) {
+  const missing = new Set(), m = manager(side, missing);
+  try {
+    const root = new T.FBXLoader(m).parse(buf, '');
+    await m.settled();
+    // 블렌더는 FBX에 그림 반복 횟수를 거꾸로(2번이면 0.5로) 적는다
+    if (new TextDecoder('latin1').decode(new Uint8Array(buf, 0, Math.min(4000, buf.byteLength))).includes('Blender')) {
+      const seen = new Set();
+      root.traverse(o => { for (const m of [].concat(o.material || [])) for (const t of Object.values(m)) if (t?.isTexture && !seen.has(t)) { seen.add(t); t.repeat.set(1 / (t.repeat.x || 1), 1 / (t.repeat.y || 1)); } });
+    }
+    return { root, missing };
+  } finally { m.free(); }
+}
+async function openUsd(buf, side) {
+  const missing = new Set(), m = manager(side, missing);
+  try {
+    const root = await new Promise((ok, no) => { const g = new T.USDLoader(m).parse(buf, '', ok, no); if (g && !g.isObject3D) no(new Error('usd')); });
+    await m.settled(); return { root, missing };
+  } finally { m.free(); }
+}
+
+function blendWorker(buf) {
+  return new Promise((ok, no) => {
+    const w = new Worker(new URL('blend.js', import.meta.url), { type: 'module' });
+    const end = (f, v) => { w.terminate(); f(v); };
+    w.onmessage = ({ data: d }) => { if (d.stage) busy('모양을 만들고 있어요'); else if (d.done) end(ok, d.done); else end(no, new Error(d.error)); };
+    w.onerror = e => { e.preventDefault(); end(no, new Error(e.message || 'worker')); };
+    w.postMessage(buf, [buf]);
+  });
+}
+async function decode(im, side) {
+  const file = !im.data && side.get(baseName(im.name));
+  if (!im.data && !file) return null;
+  const blob = file || new Blob([im.data]);
+  try {
+    let b = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const k = 2048 / Math.max(b.width, b.height);      // 휴대폰 메모리를 아끼려고 큰 그림은 줄인다
+    if (k < 1) { const s = await createImageBitmap(b, { resizeWidth: Math.round(b.width * k), resizeHeight: Math.round(b.height * k), resizeQuality: 'medium', premultiplyAlpha: 'none' }); b.close(); b = s; }
+    return b;
+  } catch {
+    if (ext(im.name) !== 'tga') return null;
+    try { const d = new T.TGALoader().parse(await blob.arrayBuffer()), c = new OffscreenCanvas(d.width, d.height); c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(d.data), d.width, d.height), 0, 0); return c.transferToImageBitmap(); } catch { return null; }
+  }
+}
+async function openBlend(buf, side) {
+  let d;
+  try { d = await blendWorker(buf); } catch (e) {
+    const why = { NOT_BLEND: '이 파일은 블렌더 파일이 아니거나 손상됐어요.', TRUNCATED: '파일이 끝까지 저장되지 않았어요. 다시 내려받아 열어 보세요.', BIG_ENDIAN: '아주 오래된 컴퓨터(PowerPC)에서 저장한 파일이라 열 수 없어요. PC 블렌더에서 다시 저장해 주세요.' }[e.message];
+    throw why ? new Told(why) : e;
+  }
+  const bitmaps = [], missing = new Set();
+  const uses = new Set(d.materials.flatMap(m => [m.map, m.normal, m.roughMap, m.metalMap, m.alphaMap, m.emit?.map]).filter(Boolean).map(t => t.img));
+  for (const i of uses) if (d.images[i]) { bitmaps[i] = await decode(d.images[i], side); d.images[i].data = null; if (!bitmaps[i]) missing.add(d.images[i].name); }
+  const texs = new Map(), mats = new Map(), root = new T.Group();
+  root.rotation.x = -Math.PI / 2;           // 블렌더는 Z축이 위
+  const tex = (t, color) => {
+    if (!t || !bitmaps[t.img]) return null;
+    const key = [t.img, color, t.clip, t.m].join();
+    if (!texs.has(key)) {
+      const x = new T.Texture(bitmaps[t.img]);
+      x.flipY = false; x.generateMipmaps = true; x.anisotropy = 4; x.colorSpace = color ? T.SRGBColorSpace : T.NoColorSpace;
+      x.wrapS = x.wrapT = t.clip ? T.ClampToEdgeWrapping : T.RepeatWrapping;
+      if (t.m) { const [a, b, c, e, f, g] = t.m, F = new T.Matrix3().set(1, 0, 0, 0, -1, 1, 0, 0, 1); x.matrixAutoUpdate = false; x.matrix.set(a, c, f, b, e, g, 0, 0, 1).premultiply(F).multiply(F); }
+      x.needsUpdate = true; texs.set(key, x);
+    }
+    return texs.get(key);
+  };
+  const material = (i, g) => {
+    const key = [i, !!g.uv, !!g.col].join();
+    if (mats.has(key)) return mats.get(key);
+    const s = d.materials[i] || { color: [.8, .8, .8], metal: 0, rough: .6, alpha: 1 }, T_ = (t, c) => (g.uv ? tex(t, c) : null), lost = s.map && !T_(s.map, true);
+    const m = new T.MeshStandardMaterial({ name: s.name || '', metalness: s.metal, roughness: Math.max(.04, s.rough), side: T.DoubleSide, map: T_(s.map, true), roughnessMap: T_(s.roughMap), metalnessMap: T_(s.metalMap), normalMap: T_(s.normal), alphaMap: T_(s.alphaMap), vertexColors: !!(s.vcol && g.col) });
+    m.color.setRGB(...(lost || (s.vcol && !g.col) ? s.color.map(v => v * .7) : s.color));
+    if (m.normalMap) m.normalScale.set(s.normal.k, -s.normal.k);
+    if (s.metalMap && !m.metalnessMap) m.metalness = 0;
+    if (s.roughMap && !m.roughnessMap) m.roughness = .6;
+    if (s.emit) { m.emissive.setRGB(...s.emit.color); m.emissiveIntensity = s.emit.k; m.emissiveMap = T_(s.emit.map, true); if (s.emit.map && !m.emissiveMap) m.emissiveIntensity = 0; }
+    if (s.cutout && (m.map || m.alphaMap)) m.alphaTest = .5;
+    else if (s.alpha < .99) { m.transparent = true; m.opacity = Math.max(.08, s.alpha); m.depthWrite = false; }
+    mats.set(key, m); return m;
+  };
+  const geos = d.geoms.map(g => {
+    const b = new T.BufferGeometry(), set = (n, a, k) => a && b.setAttribute(n, new T.BufferAttribute(a, k));
+    set('position', g.pos, 3); set('normal', g.nor, 3); set('uv', g.uv, 2); set('color', g.col, 3); b.setIndex(new T.BufferAttribute(g.idx, 1));
+    g.groups.forEach((x, i) => b.addGroup(x.start, x.count, i));
+    return b;
+  });
+  for (const o of d.objects) {
+    const g = d.geoms[o.geom], pick = n => (o.mats.length ? o.mats[Math.min(Math.max(n, 0), o.mats.length - 1)] : -1);
+    const mesh = new T.Mesh(geos[o.geom], g.groups.map(x => material(pick(x.mat), g)));
+    mesh.name = o.name; mesh.matrixAutoUpdate = false; mesh.matrix.fromArray(o.matrix); root.add(mesh);
+  }
+  return { root, missing, skipped: d.skipped, lowered: d.lowered };
+}
+
+/* ───────── 열기 ───────── */
+function busy(text) { $('busy').hidden = !text; $('busyText').textContent = text || ''; }
+function fail(text) {
+  busy(); $('error').textContent = text; $('error').hidden = false;
+  if (!model) { document.body.className = ''; $('start').hidden = false; $('top').hidden = canvas.hidden = $('note').hidden = true; } else say(text);
+}
+function say(text) { $('note').hidden = !text; $('noteText').textContent = text || ''; }
+const few = a => (a.length > 3 ? a.slice(0, 3).join(', ') + ` 외 ${a.length - 3}개` : a.join(', '));
+
+async function open(files) {
+  files = [...files];
+  if (!files.length) return;
+  const order = f => { const i = KINDS.indexOf(ext(f.name)); return i < 0 ? (/\.blend\d+$/i.test(f.name) ? 0 : 99) : i; };
+  const main = files.reduce((a, b) => (order(b) < order(a) ? b : a)), side = new Map(files.filter(f => f !== main).map(f => [f.name.toLowerCase(), f]));
+  $('error').hidden = true; say(); busy('파일을 읽고 있어요');
+  await new Promise(r => setTimeout(r, 30));     // 안내가 먼저 그려지게
+  try {
+    setup();
+    const buf = await main.arrayBuffer(), h = new Uint8Array(buf, 0, Math.min(24, buf.byteLength)), head = String.fromCharCode(...h);
+    // 확장자가 바뀌어 저장되는 일이 많아 내용으로 먼저 가린다
+    let kind = order(main) < 99 ? ext(main.name) : '';
+    if (head.startsWith('BLENDER') || /^blend\d+$/.test(kind)) kind = 'blend';
+    else if (head.startsWith('glTF')) kind = 'glb';
+    else if (head.startsWith('Kaydara FBX')) kind = 'fbx';
+    else if (head.startsWith('PXR-USDC') || head.startsWith('#usda')) kind = 'usdc';
+    else if (head.startsWith('PK') && kind !== 'usdz') throw new Told('압축 파일이에요. 먼저 압축을 풀고 안에 있는 3D 파일을 골라 주세요.');
+    if (!kind) throw new Told('열 수 없는 파일이에요. .blend, .fbx, .glb, .usdz 파일을 골라 주세요.');
+    const read = kind === 'blend' ? openBlend : kind === 'fbx' ? openFbx : kind.startsWith('gl') ? openGltf : openUsd;
+    let r;
+    try { r = await read(buf, side); } catch (e) {
+      if (e instanceof Told) throw e;
+      console.error(e);
+      throw new Told(kind === 'fbx' && /version/i.test(e.message) ? '너무 오래된 FBX 형식이에요. FBX 2011 이상으로 다시 저장해 주세요.' : '파일을 읽지 못했어요. 손상됐거나 이 뷰어가 모르는 방식으로 저장된 파일이에요.');
+    }
+    if (kind !== 'blend') tidy(r.root);
+    const before = model, was = home;
+    model = r.root;
+    canvas.hidden = false;
+    try { gl.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; fit(); }
+    catch (e) { model = before; home = was; canvas.hidden = !before; throw e; }
+    if (before) { const now = model; model = before; close(); model = now; }
+    scene.add(model); draw();
+    $('start').hidden = true; $('top').hidden = false; document.body.className = 'on'; $('name').textContent = main.name; busy();
+    const notes = [], miss = [...r.missing], skip = r.skipped || [];
+    if (miss.length) notes.push(`모델에 들어 있지 않은 그림이 있어요 (${few(miss)}). 모델과 그림 파일을 함께 선택하면 색이 나와요.`);
+    if (skip.length) notes.push(`블렌더에서만 계산되는 부분은 빠져 있어요 (${few(skip)}).`);
+    if (r.lowered) notes.push('모양이 너무 촘촘해서 조금 단순하게 보여 줘요.');
+    say(notes.join(' ') || '밀어서 돌리고, 두 손가락으로 확대하세요. 두 번 톡톡 치면 처음 위치로 돌아와요.');
+    if (!notes.length) canvas.addEventListener('pointerdown', () => say(), { once: true });
+  } catch (e) {
+    if (!(e instanceof Told)) console.error(e);
+    fail(e instanceof Told ? e.message : '파일이 너무 커서 이 기기에서 열지 못했어요.');
+  }
+}
+$('open').onclick = $('again').onclick = () => $('file').click();
+$('noteClose').onclick = () => say();
+$('file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; open(f); };
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); open(e.dataTransfer.files); });
+</script>
+</body>
+</html>
